@@ -22,7 +22,7 @@ checked against the original.
 | `waterfilling.py`: `solve_waterfilling` | Formula and KKT structure given in the project spec; sort-based ν* search is the classical simplex-projection algorithm, derived directly from the KKT conditions | Matches Held–Wolfe–Crowder (1974), Michelot (1986), Duchi et al. (2008) |
 | `waterfilling.py`: `solve_capped_waterfilling` | Derived from KKT (box-constrained simplex projection / continuous quadratic knapsack) | Matches Helgason–Kennington–Lall (1980) O(n log n) breakpoint sort; Kiwiel (2008) gives O(n) variants |
 | `leland.py`: proportional band | Leland's model (exogenous target, tracking-error loss, eqs. 3–5) with the small-cost asymptotic half-width `(3k q w²/(4λ v))^{1/3}`; fully invested closed form `(3k w²(1−w)²/(4λ))^{1/3}` | Reproduces Guasoni–Muhle-Karbe eq. (3.26) and Muhle-Karbe–Reppen–Soner eq. (4.15) exactly; within 1–3 % of Leland's exact Table I for k/λ ≤ 0.01. **Replaces the former spec formula** (§6) |
-| `leland.py`: `impulse_band` (fixed + proportional) | **Own derivation**: renewal-reward ergodic cost of a driftless Brownian deviation with outer U / inner u | Limits reproduce the proportional band (F = 0) and Altarovici–Muhle-Karbe–Soner eq. (2.5) (k = 0) exactly; the interior is unverified (KNOWN_ISSUES R15) |
+| `leland.py`: `impulse_band` (fixed + proportional) | Own derivation: renewal-reward ergodic cost of a driftless Brownian deviation with outer U / inner u | Meets the optimality conditions of Dai & Yao (2011), theorems 5.2 and 5.3. Limits reproduce the proportional band (F = 0) and Altarovici–Muhle-Karbe–Soner eq. (2.5) (k = 0) exactly |
 | `rebalance.py`: minimal internal transfer | Own derivation: L1 lower bound max(S, B) + capped waterfilling tie-break | Principles validated *after* implementation: trade to boundary under proportional costs, to an inner surface under fixed costs (§3) |
 | `rebalance.py`: closed transfer groups / locked assets | **Own derivation**: the joint algorithm generalised per group (overflow, cash to breaches no transfer can repair first, grouped waterfilling) | Motivated by the Spanish tax rules in §4b; no paper |
 | `waterfilling.py`: `solve_grouped_waterfilling` | **Own derivation** from KKT (box-constrained projection with bounds on group totals); breakpoint search | Validated against nested bisection and KKT in tests |
@@ -140,6 +140,18 @@ checked against the original.
 - **Dybvig, P. H. (2005).** Mean-variance portfolio rebalancing with transaction costs. Working
   paper, Washington University in St. Louis. *Searched* —
   https://dybfin.olin.wustl.edu/teaching/topicsquantfin19-3/papers/tcost1per3.pdf
+- **Dybvig, P. H. & Pezzo, L. (2019).** Mean-variance portfolio rebalancing with transaction
+  costs. Working paper, March 2019. Single-period problem with any covariance, solved as a
+  quadratic program; the no-trade region is a parallelogram. Proportional costs → trade to the
+  boundary; fixed costs → to the interior. Basis of the covariance-aware policy in
+  `research/`. *Read (Sections 1–3.2)* — https://phildybvig.com/research/papers/tcost190313.pdf
+- **Dai, J. G. & Yao, D. (2011).** Optimal control of Brownian inventory models with convex
+  holding cost: average cost case. arXiv 1110.2831. Theorems 5.2 and 5.3: existence, uniqueness
+  and optimality of the control band with fixed and proportional costs. Basis of `impulse_band`.
+  *Read (Section 1 and theorems 4.1, 5.1–5.3)* — https://arxiv.org/abs/1110.2831
+- **Sun, W. et al. (2006).** Optimal rebalancing for institutional portfolios. *Journal of
+  Portfolio Management* 32(2), 33–43. Dynamic programming against calendar and 5 % bands.
+  *Skimmed* — https://people.csail.mit.edu/fan/papers/JPM_Winter2006_opt_rebalancing.pdf
 
 ## 4. Cash flows and the order of actions
 
@@ -157,6 +169,38 @@ checked against the original.
   MPRA Paper 117162. Allocating cash distributions is part of the optimal control.
   *Searched* — https://mpra.ub.uni-muenchen.de/117162
 
+- **Mao, A.** Optimal lazy portfolio rebalancing calculator. Contribution-only allocation that
+  levels gaps relative to each target; no costs, taxes or bands. *Read (web page)* —
+  https://optimalrebalancing.info/explanation
+
+## 4a. What rebalancing achieves, and how often to do it
+
+- **Cuthbertson, K., Hayley, S., Motson, N. & Nitzsche, D. (2016).** What does rebalancing really
+  achieve? *International Journal of Finance & Economics* 21(3), 224–240. No extra return from the
+  act of rebalancing without mean reversion. *Read (Introduction and Conclusion)* —
+  https://openaccess.city.ac.uk/id/eprint/13733/
+- **Rattray, S., Granger, N., Harvey, C. R. & Van Hemert, O. (2020).** Strategic rebalancing.
+  *Journal of Portfolio Management* 46(6), 10–31. Rebalancing deepens drawdowns in trends.
+  *Read (Introduction and Section 1 of the December 2019 draft)* —
+  https://papers.ssrn.com/sol3/papers.cfm?abstract_id=3330134
+- **Zhang, Y. et al. (2022).** Rational rebalancing: an analytical approach to multiasset
+  portfolio rebalancing decisions and insights. Vanguard Research, October 2022. The same paper
+  as the Geysen et al. entry in §4. Annual rebalancing is best for most investors. *Read (main
+  text)* —
+  https://www.vanguardmexico.com/content/dam/intl/americas/documents/latam/en/2022/10/mx-sa-2558523-rational-rebalancing-an-analytical-approach.pdf
+- **Zhang, Y., Ahluwalia, H., Daga, A. & Zi, Y. (2024).** The rebalancing edge: optimizing
+  target-date fund rebalancing through threshold-based strategies. Vanguard Research, December
+  2024. The "200/175" policy. *Read (main text)* —
+  https://www.vanguardsouthamerica.com/content/dam/intl/americas/documents/latam/en/2024/12/the-rebalancing-edge.pdf
+- **Vanguard (2023).** Cost averaging: invest now or temporarily hold your cash? *Skimmed* —
+  https://externalcrewnet.vanguard.com/content/dam/corp/research/pdf/cost_averaging_invest_now_or_temporarily_hold_your_cash.pdf
+- **Harvey, C. R., Mazzoleni, M. G. & Melone, A. (2025).** The unintended consequences of
+  rebalancing. NBER Working Paper 33554. Predictable rebalancing by large funds moves prices.
+  Not used: it concerns institutions. *Skimmed (seminar slides)* —
+  https://www.nber.org/papers/w33554
+- **Indexa Capital.** Reajustes automáticos en las carteras de fondos. Thresholds of a Spanish
+  robo-advisor. *Read (support page)* — https://support.indexacapital.com/es/esp/rebalanceo
+
 ## 4b. Spanish tax rules behind transfer groups
 
 - **Ley 35/2006 del IRPF, art. 94.1.a.** Transfers between collective investment schemes
@@ -169,8 +213,10 @@ checked against the original.
   - guiafiscal, fondos de inversión 2026 —
     https://guiafiscal.es/inversiones/fondos-de-inversion-fiscalidad-2026-guia/
 
-  Not legal advice; the literal text of the law and the most recent binding rulings were not
-  checked.
+  - Consolidated text of arts. 33.5, 66 and 94 in the BOE, *read* on 2026-12-17 —
+    https://www.boe.es/buscar/act.php?id=BOE-A-2006-20764
+
+  Not legal advice; binding rulings were not checked.
 
 ## 5. Other results seen during the search (not used)
 

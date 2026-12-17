@@ -1,0 +1,52 @@
+# Vision
+
+## What aquifer is
+
+aquifer tells an investor **where to put each periodic contribution and when to rebalance**,
+as close to optimal as the mathematics and statistics of markets allow. The user enters the
+target weight of each asset and the money actually held in it. aquifer returns the orders.
+
+It is built for personal use first, by an investor in Spain who holds transferable funds and
+ETFs. It may be published for others and as a portfolio piece.
+
+## Phases
+
+| Phase | Scope | Status |
+|---|---|---|
+| 1. Mathematical engine | Deterministic core with no I/O: waterfilling, bands, joint rebalancing, invariants | Built; open items in [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) |
+| 2. Schemas and data contracts | What a portfolio, a holding, a price and a plan look like, and how they are validated | Not started |
+| 3. Data acquisition | Prices and NAVs, kept strictly apart from the calculation | Not started |
+| 4. Orchestration | A scheduler and a Telegram bot that notifies | Not started |
+
+## Design decisions
+
+1. A contribution goes first to what is below target.
+2. Each asset has a no-trade band. Nothing is sold while every asset stays inside.
+3. If the contribution does not cure a breach, or there is none, make the smallest internal
+   transfer that does.
+4. Trade back to near the crossed edge, not to the centre, to keep little money out of the market.
+5. The user chooses whether sales are allowed. By default they are.
+6. Funds move between each other without tax. ETFs are locked and only receive new money.
+7. A per-asset sell cost with taxes was considered and postponed, as too complex for its value.
+8. Formulas need a paper or an explicit justification. Known problems are written down.
+9. The engine does no I/O, ever. Code, comments and docs are in English.
+
+## The original Phase 1 specification
+
+Reconstructed on 2026-12-17 from the author's copy ("something like this"). It asked for Python
+3.11+, numpy and pytest only, strict typing, and:
+
+- `solve_waterfilling`: min ½Σ(uᵢ − Dᵢ)² with Σuᵢ = C and uᵢ ≥ 0, in O(n log n), without
+  `scipy.optimize`, with |Σuᵢ − C| < 1e-7. In the saturated case the rest is split by w*.
+- `calculate_leland_band` with Δ = (3·c·w*(1−w*)·σ_rel²/(2γ))^{1/3}, γ = 3, clipped to
+  [0.15, 0.25]·w*.
+- Invariant tests: budget, no shorting, KKT stationarity, cube-root scaling, edge cases.
+
+What changed afterwards, and why:
+
+| Original | Now | Reason |
+|---|---|---|
+| Band formula above | Δ = (3k·w*²(1−w*)²/(4λ))^{1/3} | The original is in no paper and is 3.4× too narrow (R1) |
+| Clip [0.15, 0.25]·w* | Off by default | It dominated the formula and has no source (R4) |
+| Volatility as an input | Not needed | It cancels in a fully invested portfolio (M7) |
+| Contribution only | Contribution and transfers decided together | The sequential order sold more than needed (N3) |

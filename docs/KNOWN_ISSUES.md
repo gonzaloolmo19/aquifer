@@ -84,6 +84,9 @@ in place.
   (0.473, 0.473) is outside the exact region, whose diagonal corner is (0.462, 0.462). The box
   is too permissive when two correlated assets deviate together, and the error grows with ρ
   (Leland: ρ = 0.7 visibly skews the region).
+- **Quantified in money (2026-12-17, `docs/RESEARCH.md`):** with three equity funds correlated
+  0.70 to 0.85 and a bond fund, a covariance-aware QP (Dybvig & Pezzo 2019) with its horizon
+  tuned in hindsight gains at most 0.05 bp per year. Not worth the estimated inputs for now.
 
 ### R6 — Default κ = 0.7 is not justified by the stated cost model · Medium · **Fixed**
 - **Problem:** The objective being minimised, volume in transit, is a **proportional** cost.
@@ -117,6 +120,9 @@ in place.
 
   Still unread: Liu (2004), Øksendal & Sulem (2002), Holden & Holden (2013), Dybvig (2005),
   Arjmandi (2023), Altarovici–Reppen–Soner (2017), Dixit (1991), Dumas (1991).
+- **Progress (2026-12-17):** relevant sections read of Dybvig & Pezzo (2019, the successor of
+  Dybvig 2005), Dai & Yao (2011) and Arjmandi (2023), and the text of art. 33, 66 and 94 LIRPF.
+  Dixit (1991) is no longer needed for R15. The exact extent is in `references.md`.
 
 ### R9 — Saturated-regime remainder split deviates from the QP optimum · Low · By design
 - **Where:** `waterfill` (saturated branch).
@@ -128,6 +134,7 @@ in place.
 - **Where:** (P2) in `rebalance.py`, and `waterfill`.
 - **Problem:** The engine minimises ½‖x − w*‖² in plain weight space. True tracking error is
   (x − w*)ᵀ Σ (x − w*). Correlated or volatile assets are treated like any other.
+- **Quantified (2026-12-17):** at most 0.05 bp per year; see R5.
 
 ### R11 — Costs, asymmetry and taxes not modelled · Medium · Open
 - **Problem:**
@@ -140,7 +147,10 @@ in place.
 - **Problem:** `plan_rebalance` is optimal for one decision instant. The continuous-time
   literature is dynamic. In particular, the engine ignores **expected future inflows**: waiting
   for next month's contribution may avoid a sale that the engine executes today.
-- **Fix:** Consider a "defer if the next inflow cures the breach" rule, or a multi-period model.
+- **Quantified (2026-12-17, `docs/RESEARCH.md`):** the benefit of waiting was approximated by
+  widening the bands. With contributions of 0.25 to 1 % of wealth per month the best width is
+  still 0.7 to 1.2 times the formula, and no width gains more than 0.04 bp per year. A look-ahead
+  rule was not simulated, but there is little left for it to win. Low priority.
 
 ### R13 — First-order symmetric bands vs Leland's drift-skewed bands · Low · By design
 - **Problem:** The asymptotic band is symmetric around w*. Leland's exact bands are skewed by
@@ -155,7 +165,7 @@ in place.
   `asymptotic_ratio` exposes k/λ as a diagnostic.
 - **Fix (if needed):** Use the exact single-asset solution (Leland eqs. 12–17) when k/λ > 0.01.
 
-### R15 — Fixed-cost inner/outer band is a project heuristic · Medium · Open
+### R15 — Fixed-cost inner/outer band is a project heuristic · Medium · **Fixed**
 - **Where:** `impulse_band` (`leland.py`); used whenever `RebalanceConfig.fixed_cost > 0`.
 - **Problem:** The model is an own derivation: a renewal-reward ergodic cost for a driftless
   Brownian deviation with outer boundary U and inner target u. No paper stating this combined
@@ -165,7 +175,14 @@ in place.
   - The interior (both costs positive) has not been checked against a published table.
     Altarovici–Reppen–Soner (2017) has numerical results; Dixit (1991) treats the
     one-dimensional case. Neither has been read.
-- **Fix:** Read Dixit (1991) and Altarovici–Reppen–Soner (2017) and compare.
+- **Resolution (2026-12-17):** The formula is the exact optimum of the stated model. Dai & Yao
+  (2011), theorems 5.2 and 5.3, prove that a control band is optimal among all policies for a
+  Brownian motion with convex holding cost and fixed plus proportional adjustment costs.
+  - `impulse_band` meets their conditions with a relative error of 2e-11 over 20 000 random cases
+    (`test_impulse_band_meets_the_dai_yao_optimality_conditions`).
+  - The paper writes out the proof for drift μ > 0 and states that μ = 0 is analogous.
+  - Still approximate: no drift and a constant variance rate (R13, R14), and one fixed cost per
+    asset (R17).
 
 ### R16 — Pro-rata counter-leg assumption in effective costs · Low · By design
 - **Problem:** Leland trades each risky asset against a free cash asset. In a fully invested
@@ -185,7 +202,8 @@ in place.
 - **Problem:** All band results assume continuous monitoring. With discrete checks (e.g.
   monthly), weights overshoot the boundary between checks, and κ = 1 no longer implies
   continuous micro-trading.
-- **Fix (if needed):** Use a discrete-monitoring correction or a simulation study.
+- **Quantified (2026-12-17, `docs/RESEARCH.md`):** a simulation study with monthly checks finds
+  the formula's width within 0.04 bp per year of the best one. No correction is needed.
 
 ### R19 — Taxable sales are not modelled; locked assets are fixed only by inflows · Medium · By design
 - **Where:** transfer groups (`group_ids` / `Asset.transfer_group`).
@@ -198,13 +216,18 @@ in place.
 - **Not modelled either:**
   - the destination fund of a traspaso inheriting the original cost basis;
   - FIFO lots;
-  - the 2-month rule on losses;
+  - the deferral of losses on repurchase (art. 33.5 LIRPF): two months for listed securities,
+    one year for unlisted ones;
   - progressive savings-tax brackets.
 - **Fix (future):** Give each asset a sell cost (commission + embedded tax ≈ rate ×
   max(0, 1 − basis/value)) and pose rebalancing as a **min-cost flow** with costs that depend on
   origin and destination (in-group transfer ≈ free; leaving a group = taxable sale). Solve it
   with an LP solver such as HiGHS. Adding integer ETF shares and minimum orders would make it a
   MILP. This design was discussed and deferred in favour of the simpler lock system.
+- **Quantified (2026-12-17):** with a 21 % rate and a gain of 30 % of the value, the proportional
+  band of an asset with a 30 % target is about ±11 points, against ±3.5 for a fund. Locking is
+  therefore a good approximation. A cheap extension would only warn when a locked asset is above
+  that wider band.
 
 ### R20 — Residual-violation tie-break across groups is a levelling rule · Low · By design
 - **Where:** case B2 of the grouped transfer (cash cannot even cover the breaches that no
@@ -254,10 +277,14 @@ cash target would need an explicit cash pseudo-asset with its own band.
 ### M3 — No minimum trade size, integer shares or fixed fees · Medium · Open
 Trades of any size can be emitted, including fractions of a cent (e.g. tiny waterfilling
 allocations). A real execution layer needs rounding and a minimum ticket.
+Simulated (2026-12-17, `docs/RESEARCH.md`): putting the whole monthly contribution in the most
+underweight asset costs 0.01 bp per year more than splitting it, so one order is enough.
 
 ### M4 — Sales-off mode levels absolute shortfalls · Low · By design
 When cash cannot cure every low breach, it equalises the gaps in weight units. A large and a
 small asset with equal absolute gaps get equal cash. A relative gap (gap / w*) may be preferable.
+Simulated (2026-12-17, `docs/RESEARCH.md`): relative gaps are never better, and cost up to 0.03 bp
+per year more (0.08 with λ = 5).
 
 ### M5 — `breached_low` semantics under large inflows · Low · By design
 Breaches are detected on weights diluted by the inflow, W/(W_tot + C). A large inflow flags
@@ -306,6 +333,11 @@ with `cost = 0.001`. Make the cost mandatory, or warn when it is 0. See also M6.
 `Asset("X", 1.0, "5000")` passes validation because the value is checked as `float(value)` but
 stored unconverted. `rebalance` then raises an unrelated `TypeError`. This matters as soon as
 portfolios are loaded from CSV. Store the converted value or reject strings.
+
+### M13 — One transfer cost for every pair of funds · Low · Open
+`transfer_cost` is global. In practice a transfer between funds of the same manager can be
+immediate, while one between managers leaves the money out of the market for days. The engine
+cannot prefer the first. Pairs would need the min-cost flow of R19.
 
 ---
 
