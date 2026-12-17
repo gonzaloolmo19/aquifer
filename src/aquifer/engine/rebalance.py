@@ -1,0 +1,686 @@
+r"""Band-aware rebalancing: a single joint decision for inflow and internal transfer.
+
+Optimal order of actions
+------------------------
+In the singular-control theory of proportional transaction costs (Constantinides
+1986; Davis & Norman 1990; Shreve & Soner 1994), a cash inflow is a jump in the
+cash account. The no-trade region is then checked in the post-jump state, with
+the new cash already part of wealth, and **one** minimal trade restores it.
+Investing the inflow and repairing the bands are therefore not two sequential
+steps but one decision. Practitioner research reaches the same conclusion: use
+cash flows as the cheapest rebalancing tool (Jaconetti, Kinniry & Zilbering 2010;
+Geysen 2022), and treat the allocation of cash as part of the optimal control
+(Arjmandi 2023).
+
+Accordingly, with :math:`V = W_{tot} + C`:
+
+1. Bands are evaluated on the pre-trade weights :math:`p = W / V`, where
+   :math:`\sum p = 1 - c` and :math:`c = C/V`. These weights are already
+   diluted by the inflow.
+2. The cash pays for the forced buys first, i.e. breached-low assets lifted to
+   their inner buffer.
+3. Breached-high assets sell down to their inner buffer, since that is
+   unavoidable; the proceeds join the cash.
+4. Sales are added only if the cash cannot cover the forced buys.
+5. Any surplus goes toward :math:`w^*` without pushing anyone out of its band.
+
+Breached assets land on the edge of the inner buffer :math:`[w^* - u,\ w^* + u]`,
+inside the outer band :math:`[w^* - U,\ w^* + U]`. Both are computed by
+:func:`~aquifer.engine.leland.impulse_band` from the costs:
+
+* with proportional costs only, :math:`u = U`: trade to the boundary (Leland
+  1999/2000; Davis & Norman 1990);
+* with a fixed cost per rebalancing event, :math:`u < U`: trade to an inner point
+  (Leland §XI(b); Dixit 1991). With a fixed cost only, :math:`u = 0`: trade to
+  the target (Altarovici, Muhle-Karbe & Soner 2015).
+
+A manual ratio :math:`\kappa = u/U` can override the model through
+``RebalanceConfig.buffer_ratio``.
+
+Formulation
+-----------
+Each asset gets a feasible box :math:`[lo_i, hi_i]`:
+
+* breached assets: the inner buffer :math:`[l_i^{in}, u_i^{in}]`;
+* all other assets: :math:`[\min(l_i, p_i),\ \max(u_i, p_i)]`. They may absorb
+  flows but never leave their band, and are never moved by tolerance noise.
+
+The problem is solved lexicographically over final weights :math:`x`
+(:math:`\sum x = 1`, :math:`x \in [lo, hi]`):
+
+(P1) minimise the transit volume :math:`\sum_i (p_i - x_i)^+` (total sales);
+
+(P2) among those minimisers, minimise :math:`\tfrac12 \sum_i (x_i - w_i^*)^2`.
+
+Exact solution and optimality
+-----------------------------
+Let :math:`y = \operatorname{clip}(p, lo, hi)`, with forced sells
+:math:`S = \sum (p - y)^+` and forced buys :math:`B = \sum (y - p)^+`. The
+funds left to place are :math:`E = c + S - B = 1 - \sum y`.
+
+* **Lower bound.** Every feasible :math:`x` sells at least :math:`S`. Total
+  buys equal :math:`c` plus total sells, and buys are at least :math:`B`.
+  Hence transit :math:`\ge \max(S,\ B - c,\ 0)`.
+* **Attained.** If :math:`E \ge 0`, :math:`E` is added to the non-sellers within
+  their room :math:`hi_i - y_i` and nobody sells beyond the forced amount, so
+  transit is :math:`S`. If :math:`E < 0`, :math:`-E` is taken from the
+  non-buyers down to :math:`lo_i`, so transit is :math:`S - E = B - c`.
+* **Tie-break.** In both cases (P2) reduces to a capped waterfilling
+  (:func:`~aquifer.engine.waterfilling.solve_capped_waterfilling`) on the
+  increments.
+* **Feasibility.** Since :math:`lo \le w^* \le hi` and :math:`\sum w^* = 1`,
+  the room on the needed side always suffices, so no fallback path is needed.
+
+Without breaches all caps are slack. The surplus split then coincides with
+:func:`~aquifer.engine.waterfilling.solve_waterfilling`: with :math:`\sum w^* = 1`
+the latter never overshoots :math:`w^*`. Any sequential "inflow first, transfer
+later" policy is feasible for (P1), so it can never sell less than this joint
+solution, and it can sell strictly more.
+
+With ``allow_sales=False`` breached-high assets keep :math:`y_i = p_i` and get
+no room. If :math:`B \le c` the breaches are cured with cash and the rest goes
+toward :math:`w^*`. Otherwise the cash is split over the breached-low gaps by
+capped waterfilling, which levels the shortfalls, and the remaining breaches are
+reported as ``unresolved``.
+
+Closed transfer groups
+----------------------
+Assets may be split into **closed transfer groups**, given as integer labels
+with ``-1`` meaning locked. Money moves between members of the same group, e.g.
+Spanish fund "traspasos", which defer capital-gains tax (art. 94.1.a LIRPF), but
+it **never leaves the group**. A **locked** asset, such as a listed ETF that
+cannot be transferred tax-free, is never sold and only receives new cash. Cash
+can go to any asset. With no labels, every asset is in one group and everything
+above applies unchanged.
+
+Per group G, after the forced moves :math:`y`, write :math:`S_G` for the forced
+sells and :math:`B_G` for the forced buys, with :math:`\delta_G = B_G - S_G`. The
+room of the non-sellers is :math:`R_G = \sum (hi - y)` and the selling capacity
+of the non-buyers is :math:`K_G = \sum (y - lo)`. Each locked asset is a
+singleton group with :math:`K = 0`.
+
+1. **Overflow.** A group that is too heavy (:math:`-\delta_G > R_G`) cannot
+   export its excess. Its non-sellers are filled to :math:`hi`, and the sellers
+   keep the overflow, levelled toward :math:`w^*`. This is an unavoidable residual
+   breach.
+2. **Cash** :math:`c` versus the total deficit :math:`\Delta = \sum_G \delta_G^+`
+   and the hard deficits :math:`h_G = (\delta_G - K_G)^+`, which no internal
+   transfer can fund:
+
+   * **A.** :math:`c \ge \Delta`. Every deficit is paid with cash. The rest of the
+     cash and each surplus group's own proceeds are spread by
+     :func:`~aquifer.engine.waterfilling.solve_grouped_waterfilling`, with
+     :math:`L_G = \sigma_G`, so a group keeps its proceeds. Transit is
+     :math:`\sum S_G`.
+   * **B1.** :math:`\sum h_G \le c < \Delta`. Surplus groups absorb internally.
+     Deficit groups sell non-buyers by grouped waterfilling, with
+     :math:`U_G = \min(\delta_G, K_G)` and total :math:`\Delta - c`. Transit is
+     :math:`\sum S_G + \Delta - c`.
+   * **B2.** :math:`c < \sum h_G`. Soft deficits self-fund. Hard groups sell
+     their whole capacity and receive all the cash, and their buyers' shortfalls
+     are levelled. The remaining breaches are ``unresolved``.
+
+Lexicographic objective:
+
+* **(L0)** minimal residual band violation;
+* **(L1)** minimal transit, i.e. sales, all of them in-group transfers;
+* **(L2)** closest to :math:`w^*`.
+
+L0 and L1 are exact in every case; L2 is exact in A and B1. With one group, A
+and B1 reduce to the single-pool algorithm. With every asset locked, the result
+is the ``allow_sales=False`` path.
+
+Limitations
+-----------
+* Per-asset boxes are exact only for uncorrelated assets (Liu 2004). With
+  correlations the true no-trade region is not a box (Muthuraman & Kumar 2006).
+* Transaction costs are not deducted from sale proceeds (gross transfer).
+
+Full bibliography: ``docs/references.md``.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Final
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+from aquifer.engine.leland import (
+    DEFAULT_TRACKING_AVERSION,
+    effective_costs,
+    impulse_band,
+)
+from aquifer.engine.waterfilling import (
+    _as_vector,
+    _validate,
+    solve_capped_waterfilling,
+    solve_grouped_waterfilling,
+)
+
+__all__ = [
+    "Bands",
+    "RebalanceConfig",
+    "RebalancePlan",
+    "TransferSolution",
+    "compute_bands",
+    "minimal_internal_transfer",
+    "plan_rebalance",
+]
+
+FloatArray = NDArray[np.float64]
+BoolArray = NDArray[np.bool_]
+IntArray = NDArray[np.int64]
+
+#: Tolerance on unit-sum constraints of weight vectors.
+WEIGHT_SUM_TOL: Final[float] = 1e-9
+
+#: Group label of a locked asset (never sold; only receives new cash).
+LOCKED: Final[int] = -1
+
+#: Absolute slack (weight units) when classifying a group as overflowing.
+_GROUP_TOL: Final[float] = 1e-14
+
+
+@dataclass(frozen=True, slots=True)
+class RebalanceConfig:
+    r"""User-configurable rebalancing policy.
+
+    Attributes:
+        allow_sales: If ``False``, only cash is used; breaches the cash cannot
+            cure are reported as ``unresolved``.
+        tracking_aversion: Leland's price of tracking-error variance
+            :math:`\lambda > 0` (:math:`\lambda = \gamma/2` for a mean-variance
+            investor; Leland uses 1 and 10 in his examples).
+        fixed_cost: Fixed cost :math:`F \ge 0` per rebalancing event, in money.
+            With :math:`F > 0` the inner target moves inside the band
+            (:math:`\kappa < 1`) and the outer band widens. The effect depends on
+            portfolio value.
+        transfer_cost: Extra one-way cost per unit moved between assets, e.g. the
+            opportunity cost of time out of the market during a transfer.
+        buffer_ratio: Optional manual :math:`\kappa = u/U \in [0, 1]`. ``None``
+            (default) derives it from the costs via
+            :func:`~aquifer.engine.leland.impulse_band`.
+        clip_min_ratio: Optional lower clip of the outer half-width relative to
+            :math:`w^*`. Off by default (0); it has no basis in the literature.
+        clip_max_ratio: Optional upper clip, relative to :math:`w^*`. Off by
+            default (∞).
+        breach_tol: A weight counts as breached only if it exceeds the band by
+            more than this amount (guards against rounding noise).
+    """
+
+    allow_sales: bool = True
+    tracking_aversion: float = DEFAULT_TRACKING_AVERSION
+    fixed_cost: float = 0.0
+    transfer_cost: float = 0.0
+    buffer_ratio: float | None = None
+    clip_min_ratio: float = 0.0
+    clip_max_ratio: float = math.inf
+    breach_tol: float = 1e-12
+
+    def __post_init__(self) -> None:
+        if self.buffer_ratio is not None and not 0.0 <= self.buffer_ratio <= 1.0:
+            raise ValueError("buffer_ratio must be None or in [0, 1]")
+        if not (math.isfinite(self.tracking_aversion) and self.tracking_aversion > 0.0):
+            raise ValueError("tracking_aversion must be finite and > 0")
+        for name in ("fixed_cost", "transfer_cost"):
+            value = getattr(self, name)
+            if not (math.isfinite(value) and value >= 0.0):
+                raise ValueError(f"{name} must be finite and >= 0")
+        if math.isnan(self.clip_max_ratio) or not (
+            math.isfinite(self.clip_min_ratio)
+            and 0.0 <= self.clip_min_ratio <= self.clip_max_ratio
+        ):
+            raise ValueError("requires 0 <= clip_min_ratio <= clip_max_ratio")
+        if not (math.isfinite(self.breach_tol) and self.breach_tol >= 0.0):
+            raise ValueError("breach_tol must be finite and >= 0")
+
+
+@dataclass(frozen=True, slots=True)
+class Bands:
+    """Per-asset outer (no-trade) band and inner buffer, in weight units.
+
+    ``delta`` is the outer half-width :math:`U` and ``kappa`` the ratio
+    :math:`u/U` (1 = trade to the boundary, 0 = trade to the target).
+    """
+
+    lower: FloatArray
+    upper: FloatArray
+    inner_lower: FloatArray
+    inner_upper: FloatArray
+    delta: FloatArray
+    kappa: FloatArray
+
+
+@dataclass(frozen=True, slots=True)
+class TransferSolution:
+    r"""Result of :func:`minimal_internal_transfer` (weight units, :math:`V = 1`).
+
+    Attributes:
+        weights: Final weights :math:`x` (:math:`\sum x = 1`).
+        trades: :math:`x - p` (positive = buy, negative = sell); sums to ``cash_fraction``.
+        transit_volume: Total sold weight :math:`\sum (p - x)^+ = \max(S, B - c, 0)`.
+        forced_sells: :math:`S`, sells implied by clipping to the boxes.
+        forced_buys: :math:`B`, buys implied by clipping to the boxes.
+        cash_fraction: :math:`c = C / V`.
+        breached_high: Assets above their outer band before trading.
+        breached_low: Assets below their outer band before trading.
+        unresolved: Assets still outside their outer band after trading. This
+            can only happen with locked assets, closed groups, or sales disabled.
+        group_ids: Normalised group label per asset (``-1`` = locked).
+    """
+
+    weights: FloatArray
+    trades: FloatArray
+    transit_volume: float
+    forced_sells: float
+    forced_buys: float
+    cash_fraction: float
+    breached_high: BoolArray
+    breached_low: BoolArray
+    unresolved: BoolArray
+    group_ids: IntArray
+
+
+@dataclass(frozen=True, slots=True)
+class RebalancePlan:
+    r"""Full rebalancing decision, in money units unless stated otherwise.
+
+    Attributes:
+        pre_trade_weights: :math:`p = W / (W_{tot} + C)`, diluted by the inflow.
+        bands: Bands used for the decision.
+        breached_high: Assets above their outer band before trading.
+        breached_low: Assets below their outer band before trading.
+        buys: Purchases per asset (:math:`\ge 0`), funded by inflow and sales.
+        sells: Sales per asset (:math:`\ge 0`).
+        trades: ``buys - sells``; sums to the inflow :math:`C`.
+        final_values: ``W + trades``; sums to :math:`W_{tot} + C`.
+        transit_volume: Total amount sold (cash in transit), ``sum(sells)``.
+        unresolved: Assets still outside their outer band. This can only happen
+            with locked assets, closed groups, or sales disabled.
+        sales_executed: ``True`` if any sale (in-group transfer) was made.
+        group_ids: Normalised group label per asset (``-1`` = locked).
+    """
+
+    pre_trade_weights: FloatArray
+    bands: Bands
+    breached_high: BoolArray
+    breached_low: BoolArray
+    buys: FloatArray
+    sells: FloatArray
+    trades: FloatArray
+    final_values: FloatArray
+    transit_volume: float
+    unresolved: BoolArray
+    sales_executed: bool
+    group_ids: IntArray
+
+
+def compute_bands(
+    weights_target: ArrayLike,
+    costs: ArrayLike,
+    config: RebalanceConfig | None = None,
+    portfolio_value: float | None = None,
+    group_ids: ArrayLike | None = None,
+) -> Bands:
+    r"""Outer bands :math:`w^* \pm U` and inner buffers :math:`w^* \pm u` for every asset.
+
+    1. Effective one-way costs come from
+       :func:`~aquifer.engine.leland.effective_costs`. They include the pro-rata
+       counter-leg inside the asset's transfer group and ``transfer_cost``. Locked
+       assets pay their own cost only.
+    2. :math:`(U_i, u_i)` come from :func:`~aquifer.engine.leland.impulse_band`
+       with :math:`f = F / \text{portfolio\_value}`. With :math:`F = 0` this is
+       the proportional Leland band with :math:`u = U`.
+    3. A manual ``buffer_ratio`` replaces :math:`u_i` by :math:`\kappa U_i`.
+    4. The optional clip rescales :math:`U_i`, keeping :math:`\kappa`. The bands
+       are then projected onto :math:`[0, 1]`, with the inner buffer kept inside
+       the outer band.
+
+    Args:
+        weights_target: Target weights :math:`w^*`.
+        costs: One-way proportional transaction cost per asset.
+        config: Policy parameters (defaults to :class:`RebalanceConfig`).
+        portfolio_value: Total value :math:`V`; required when ``fixed_cost > 0``.
+        group_ids: Integer transfer-group label per asset, with ``-1`` meaning
+            locked. ``None`` puts every asset in one group.
+    """
+    cfg = config if config is not None else RebalanceConfig()
+    w = _as_vector(weights_target, "weights_target")
+    k = _as_vector(costs, "costs")
+    gid = _normalize_group_ids(group_ids, w.size)
+    if w.shape != k.shape:
+        raise ValueError("weights_target and costs must have the same shape")
+    if np.any(k < 0.0):
+        raise ValueError("costs must be >= 0")
+    if cfg.fixed_cost > 0.0:
+        if portfolio_value is None or not portfolio_value > 0.0:
+            raise ValueError("portfolio_value > 0 is required when fixed_cost > 0")
+        f = cfg.fixed_cost / float(portfolio_value)
+    else:
+        f = 0.0
+
+    k_eff = effective_costs(w, k, cfg.transfer_cost, gid)
+    pairs = [
+        impulse_band(float(wi), float(ki), cfg.tracking_aversion, f)
+        for wi, ki in zip(w, k_eff, strict=True)
+    ]
+    outer = np.array([p[0] for p in pairs], dtype=np.float64)
+    inner = np.array([p[1] for p in pairs], dtype=np.float64)
+    safe_outer = np.where(outer > 0.0, outer, 1.0)
+    kappa = np.where(outer > 0.0, inner / safe_outer, 1.0)
+    if cfg.buffer_ratio is not None:
+        kappa = np.full(w.shape, cfg.buffer_ratio)
+
+    # inf·0 would be NaN for zero-target assets: an infinite ratio means "no ceiling".
+    ceiling = np.full(w.shape, np.inf) if math.isinf(cfg.clip_max_ratio) else cfg.clip_max_ratio * w
+    delta = np.clip(outer, cfg.clip_min_ratio * w, ceiling)
+    delta = np.where(outer > 0.0, delta, 0.0)  # degenerate assets stay collapsed
+    lower = np.maximum(0.0, w - delta)
+    upper = np.minimum(1.0, w + delta)
+    inner_lower = np.clip(w - kappa * delta, lower, upper)
+    inner_upper = np.clip(w + kappa * delta, lower, upper)
+    return Bands(lower, upper, inner_lower, inner_upper, delta, kappa)
+
+
+def _require_sum(x: FloatArray, expected: float, name: str) -> None:
+    total = math.fsum(x)
+    if abs(total - expected) > WEIGHT_SUM_TOL:
+        raise ValueError(f"sum({name})={total!r} must be {expected!r}")
+
+
+def _check_band_shapes(bands: Bands, shape: tuple[int, ...]) -> None:
+    for name in ("lower", "upper", "inner_lower", "inner_upper", "delta", "kappa"):
+        if getattr(bands, name).shape != shape:
+            raise ValueError(f"bands.{name} has shape incompatible with {shape}")
+
+
+def _normalize_group_ids(group_ids: ArrayLike | None, n: int) -> IntArray:
+    """Integer group label per asset; ``None`` means one group, negatives mean locked."""
+    if group_ids is None:
+        return np.zeros(n, dtype=np.int64)
+    g = np.asarray(group_ids)
+    if g.shape != (n,) or (n and not np.issubdtype(g.dtype, np.integer)):
+        raise ValueError(f"group_ids must be integers with shape ({n},)")
+    out: IntArray = np.where(g < 0, LOCKED, g).astype(np.int64)
+    return out
+
+
+def _components(group_ids: IntArray) -> tuple[IntArray, int]:
+    """Dense component index ``0..m-1``: one per group, plus one per locked asset."""
+    comp = np.empty(group_ids.size, dtype=np.int64)
+    labels: dict[int, int] = {}
+    m = 0
+    for i, g in enumerate(group_ids.tolist()):
+        if g == LOCKED:
+            comp[i] = m
+            m += 1
+        else:
+            if g not in labels:
+                labels[g] = m
+                m += 1
+            comp[i] = labels[g]
+    return comp, m
+
+
+def _group_sums(values: FloatArray, comp: IntArray, m: int) -> FloatArray:
+    sums = np.zeros(m)
+    for k in range(m):
+        sums[k] = math.fsum(values[comp == k])
+    return sums
+
+
+def _dense(comp: IntArray, mask: BoolArray) -> tuple[IntArray, IntArray]:
+    """Relabel the components present in ``mask`` as ``0..m'-1``."""
+    present = np.unique(comp[mask])
+    lookup = {int(c): j for j, c in enumerate(present.tolist())}
+    dense: IntArray = np.array([lookup[int(c)] for c in comp[mask]], dtype=np.int64)
+    return dense, present
+
+
+def minimal_internal_transfer(
+    current_weights: ArrayLike,
+    weights_target: ArrayLike,
+    bands: Bands,
+    cash_fraction: float = 0.0,
+    allow_sales: bool = True,
+    breach_tol: float = 1e-12,
+    group_ids: ArrayLike | None = None,
+) -> TransferSolution:
+    r"""Joint minimum-transit trade within closed transfer groups.
+
+    The cash goes first to breaches that no transfer can repair. Transfers stay
+    inside each group, and sales are made only for what the cash cannot cover.
+    See the module documentation, *Formulation* and *Closed transfer groups*,
+    for the cases and the optimality argument.
+
+    Args:
+        current_weights: Pre-trade weights :math:`p \ge 0` relative to
+            :math:`V = W_{tot} + C`, so :math:`\sum p = 1 - c`.
+        weights_target: Target weights :math:`w^*` (:math:`\sum w^* = 1`).
+        bands: Output of :func:`compute_bands` for ``weights_target``.
+        cash_fraction: :math:`c = C/V \in [0, 1]`, uninvested cash to deploy.
+        allow_sales: If ``False``, no asset is sold (every asset behaves as locked).
+        breach_tol: Tolerance for breach detection.
+        group_ids: Integer transfer-group label per asset, with ``-1`` meaning
+            locked. ``None`` puts every asset in a single group.
+
+    Returns:
+        :class:`TransferSolution`.
+
+    Complexity:
+        :math:`O(n \log n)` with one group; :math:`O(n^2)` in the grouped
+        waterfilling otherwise.
+    """
+    p = _as_vector(current_weights, "current_weights")
+    w_star = _as_vector(weights_target, "weights_target")
+    if p.shape != w_star.shape:
+        raise ValueError("current_weights and weights_target differ in shape")
+    if np.any(p < 0.0) or np.any(w_star < 0.0):
+        raise ValueError("weights must be non-negative")
+    c = float(cash_fraction)
+    if not 0.0 <= c <= 1.0:
+        raise ValueError("cash_fraction must be in [0, 1]")
+    _require_sum(w_star, 1.0, "weights_target")
+    _require_sum(p, 1.0 - c, "current_weights")
+    _check_band_shapes(bands, w_star.shape)
+    gid = _normalize_group_ids(group_ids, p.size)
+
+    high = p > bands.upper + breach_tol
+    low = p < bands.lower - breach_tol
+    breached = high | low
+
+    lo = np.where(breached, bands.inner_lower, np.minimum(bands.lower, p))
+    hi = np.where(breached, bands.inner_upper, np.maximum(bands.upper, p))
+    locked = (gid == LOCKED) | (not allow_sales)
+    lo = np.where(locked, np.maximum(lo, p), lo)  # a locked asset never decreases
+    hi = np.where(locked, np.maximum(hi, lo), hi)
+    if not allow_sales:
+        gid = np.full(p.size, LOCKED, dtype=np.int64)
+    comp, m = _components(gid)
+    y = np.clip(p, lo, hi)
+
+    forced_sell = np.maximum(p - y, 0.0)
+    forced_buy = np.maximum(y - p, 0.0)
+    seller = forced_sell > 0.0
+    buyer = forced_buy > 0.0
+    room = np.where(seller, 0.0, hi - y)
+    capacity = np.where(buyer, 0.0, y - lo)
+    s_g = _group_sums(forced_sell, comp, m)
+    b_g = _group_sums(forced_buy, comp, m)
+    r_g = _group_sums(room, comp, m)
+    k_g = _group_sums(capacity, comp, m)
+    delta = b_g - s_g
+
+    x = y.copy()
+
+    # 1. Overflow: a closed group too heavy to keep its proceeds inside its bands.
+    full = (delta < 0.0) & (-delta > r_g + _GROUP_TOL)
+    for k in np.flatnonzero(full).tolist():
+        members = comp == k
+        x[members & ~seller] = hi[members & ~seller]
+        sel = members & seller
+        keep, _ = solve_capped_waterfilling(
+            (w_star - y)[sel], float(-delta[k] - r_g[k]), (p - y)[sel]
+        )
+        x[sel] = y[sel] + keep
+    active = ~full
+
+    surplus = np.where(active & (delta < 0.0), -delta, 0.0)
+    deficit = np.where(active & (delta > 0.0), delta, 0.0)
+    hard = np.maximum(deficit - k_g, 0.0)
+    total_deficit = math.fsum(deficit)
+    in_active = active[comp]
+
+    if c >= total_deficit and in_active.any():
+        # A: cash pays every deficit; the rest of the cash and each group's own
+        # proceeds are spread toward w*, with surplus groups keeping their proceeds.
+        dense, present = _dense(comp, in_active)
+        add, _, _ = solve_grouped_waterfilling(
+            (w_star - y)[in_active],
+            math.fsum(surplus) + (c - total_deficit),
+            room[in_active],
+            dense,
+            group_lower=surplus[present],
+        )
+        x[in_active] += add
+    elif c < total_deficit:
+        # Surplus groups absorb their own proceeds internally.
+        for k in np.flatnonzero(surplus > 0.0).tolist():
+            members = comp == k
+            add, _ = solve_capped_waterfilling(
+                (w_star - y)[members], float(surplus[k]), room[members]
+            )
+            x[members] += add
+        in_deficit = (deficit > 0.0)[comp]
+        if c >= math.fsum(hard):
+            # B1: cash reduces internal sales; deficit groups sell non-buyers.
+            dense, present = _dense(comp, in_deficit)
+            cut, _, _ = solve_grouped_waterfilling(
+                (y - w_star)[in_deficit],
+                total_deficit - c,
+                capacity[in_deficit],
+                dense,
+                group_upper=np.minimum(deficit, k_g)[present],
+            )
+            x[in_deficit] -= cut
+        else:
+            # B2: soft deficits self-fund; hard groups sell everything they can and
+            # receive all the cash, and their buyers' shortfalls are levelled.
+            soft = (deficit > 0.0) & (hard == 0.0)
+            for k in np.flatnonzero(soft).tolist():
+                members = comp == k
+                cut, _ = solve_capped_waterfilling(
+                    (y - w_star)[members], float(deficit[k]), capacity[members]
+                )
+                x[members] -= cut
+            in_hard = (hard > 0.0)[comp]
+            x[in_hard & ~buyer] = lo[in_hard & ~buyer]
+            hard_buyers = in_hard & buyer
+            dense, present = _dense(comp, hard_buyers)
+            add, _, _ = solve_grouped_waterfilling(
+                forced_buy[hard_buyers],
+                math.fsum((s_g + k_g)[present]) + c,
+                forced_buy[hard_buyers],
+                dense,
+                group_lower=(s_g + k_g)[present],
+            )
+            x[hard_buyers] = p[hard_buyers] + add
+
+    trades = x - p
+    unresolved = (x > bands.upper + breach_tol) | (x < bands.lower - breach_tol)
+    return TransferSolution(
+        weights=x,
+        trades=trades,
+        transit_volume=math.fsum(np.maximum(-trades, 0.0)),
+        forced_sells=math.fsum(forced_sell),
+        forced_buys=math.fsum(forced_buy),
+        cash_fraction=c,
+        breached_high=high,
+        breached_low=low,
+        unresolved=unresolved,
+        group_ids=_normalize_group_ids(group_ids, p.size),
+    )
+
+
+def plan_rebalance(
+    weights_target: ArrayLike,
+    current_values: ArrayLike,
+    cash_inflow: float,
+    costs: ArrayLike,
+    config: RebalanceConfig | None = None,
+    group_ids: ArrayLike | None = None,
+) -> RebalancePlan:
+    r"""Joint rebalancing decision: deploy the inflow and repair bands in one step.
+
+    Args:
+        weights_target: Target weights :math:`w^*` with :math:`\sum w^* = 1`.
+        current_values: Current market values :math:`W_i \ge 0`.
+        cash_inflow: Cash inflow :math:`C \ge 0` (may be 0).
+        costs: One-way proportional transaction cost per asset.
+        config: Policy parameters (defaults to :class:`RebalanceConfig`).
+        group_ids: Integer transfer-group label per asset, with ``-1`` meaning
+            locked (never sold; only receives cash). ``None`` puts every asset in
+            one group. Money never leaves a group.
+
+    Returns:
+        :class:`RebalancePlan`. Invariants: ``sum(trades) == C`` and
+        ``sum(final_values) == W_tot + C`` (to rounding); ``transit_volume`` equals
+        the lower bound :math:`\max(S, B - c, 0)\cdot V`; with sales allowed every
+        final weight lies inside its outer band.
+
+    Raises:
+        ValueError: Invalid inputs, :math:`\sum w^* \ne 1`, or an empty
+            portfolio with no inflow (weights undefined).
+    """
+    cfg = config if config is not None else RebalanceConfig()
+    w, v, c = _validate(weights_target, current_values, cash_inflow)
+    _require_sum(w, 1.0, "weights_target")
+
+    total = math.fsum(v) + c
+    if total <= 0.0:
+        raise ValueError("portfolio is empty and there is no inflow: weights are undefined")
+    gid = _normalize_group_ids(group_ids, w.size)
+    bands = compute_bands(w, costs, cfg, portfolio_value=total, group_ids=gid)
+    p = v / total
+    sol = minimal_internal_transfer(
+        p,
+        w,
+        bands,
+        cash_fraction=c / total,
+        allow_sales=cfg.allow_sales,
+        breach_tol=cfg.breach_tol,
+        group_ids=gid,
+    )
+
+    # Scale the weight trades (exactly 0 for untouched assets, so no rounding noise
+    # leaks into them) and liquidate exactly where the final weight is 0.
+    trades = np.where(sol.weights == 0.0, -v, sol.trades * total)
+    residual = c - math.fsum(trades)
+    if residual != 0.0:
+        # Absorb the rounding residual in the largest genuine trade.
+        traded = (trades != 0.0) & (sol.weights > 0.0)
+        pool = np.where(traded, np.abs(trades), -np.inf) if traded.any() else sol.weights
+        trades[int(np.argmax(pool))] += residual
+    locked = (gid == LOCKED) | (not cfg.allow_sales)
+    trades = np.where(locked, np.maximum(trades, 0.0), trades)  # sub-ulp: they never sell
+    final = v + trades
+    buys = np.maximum(trades, 0.0)
+    sells = np.maximum(-trades, 0.0)
+    transit = math.fsum(sells)
+    return RebalancePlan(
+        pre_trade_weights=p,
+        bands=bands,
+        breached_high=sol.breached_high,
+        breached_low=sol.breached_low,
+        buys=buys,
+        sells=sells,
+        trades=trades,
+        final_values=final,
+        transit_volume=transit,
+        unresolved=sol.unresolved,
+        sales_executed=transit > 0.0,
+        group_ids=gid,
+    )

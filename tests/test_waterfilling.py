@@ -19,6 +19,8 @@ from numpy.typing import NDArray
 
 from aquifer.engine.waterfilling import (
     compute_deficits,
+    solve_capped_waterfilling,
+    solve_grouped_waterfilling,
     solve_waterfilling,
     waterfill,
 )
@@ -294,3 +296,253 @@ def test_edge_cases() -> None:
     assert np.all(solve_waterfilling(w, v, 0.0) == 0.0)
     assert abs(solve_waterfilling(np.array([1.0]), np.array([42.0]), 8.0)[0] - 8.0) < BUDGET_TOL
     np.testing.assert_allclose(solve_waterfilling(w, v, 100.0), [50.0, 30.0, 20.0], atol=1e-9)
+
+
+# --------------------------------------------------------------------------- #
+# Capped waterfilling (box-constrained simplex projection)
+# --------------------------------------------------------------------------- #
+
+
+def random_capped_problem(seed: int) -> tuple[FloatArray, float, FloatArray]:
+    """Random deficits, caps (some 0, some infinite) and a feasible budget."""
+    rng = np.random.default_rng(20_000 + seed)
+    n = int(rng.integers(1, 40))
+    scale = 10.0 ** rng.uniform(-2.0, 6.0)
+    d = rng.normal(0.0, scale, n)
+    caps = rng.uniform(0.0, 2.0 * scale, n)
+    caps[rng.random(n) < 0.1] = 0.0
+    caps[rng.random(n) < 0.2] = math.inf
+    if not np.any(caps > 0.0):
+        caps[0] = scale
+    finite_capacity = math.fsum(caps[np.isfinite(caps)])
+    ceiling = finite_capacity if np.all(np.isfinite(caps)) else finite_capacity + 3.0 * scale
+    budget = float(ceiling * rng.uniform(0.01, 0.99))
+    return d, budget, caps
+
+
+def capped_reference(d: FloatArray, budget: float, caps: FloatArray) -> FloatArray:
+    """Bisection on the capped φ(ν), independent of the breakpoint algorithm."""
+    lo = -float(d.max())
+    finite = np.isfinite(caps)
+    hi = budget - float(d.min())
+    if finite.any():
+        hi = max(hi, float(np.max(caps[finite] - d[finite])))
+    for _ in range(300):
+        mid = 0.5 * (lo + hi)
+        if np.clip(d + mid, 0.0, caps).sum() < budget:
+            lo = mid
+        else:
+            hi = mid
+    return np.clip(d + 0.5 * (lo + hi), 0.0, caps)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_capped_waterfilling_feasibility(seed: int) -> None:
+    d, budget, caps = random_capped_problem(seed)
+    a, _ = solve_capped_waterfilling(d, budget, caps)
+    assert abs(math.fsum(a) - budget) < BUDGET_TOL
+    assert np.all(a >= 0.0)
+    assert np.all(a <= caps)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_capped_waterfilling_kkt(seed: int) -> None:
+    d, budget, caps = random_capped_problem(seed)
+    a, nu = solve_capped_waterfilling(d, budget, caps)
+    tol = KKT_TOL * max(1.0, float(np.max(np.abs(d))) * 1e-6)
+    pinned = caps == 0.0  # a_i = 0 = cap_i: no multiplier condition applies
+    free = (a > 0.0) & (a < caps)
+    at_zero = (a == 0.0) & ~pinned
+    at_cap = (a == caps) & ~pinned
+    if free.any():
+        np.testing.assert_allclose((d - a)[free], -nu, rtol=0.0, atol=tol)
+    assert np.all(d[at_zero] <= -nu + tol)
+    assert np.all((d - caps)[at_cap] >= -nu - tol)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_capped_waterfilling_matches_reference(seed: int) -> None:
+    d, budget, caps = random_capped_problem(seed)
+    a, _ = solve_capped_waterfilling(d, budget, caps)
+    scale = max(1.0, float(np.max(np.abs(d))))
+    np.testing.assert_allclose(a, capped_reference(d, budget, caps), rtol=0.0, atol=1e-9 * scale)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_capped_waterfilling_without_caps_equals_waterfill(seed: int) -> None:
+    w, v, c = random_portfolio(seed)
+    sol = waterfill(w, v, c)
+    a, _ = solve_capped_waterfilling(sol.deficits, c, np.full(w.size, math.inf))
+    np.testing.assert_allclose(a, sol.allocation, rtol=1e-9, atol=KKT_TOL)
+
+
+class TestCappedEdgeCases:
+    def test_zero_budget(self) -> None:
+        a, _ = solve_capped_waterfilling(np.array([3.0, -1.0]), 0.0, np.array([1.0, 1.0]))
+        assert np.all(a == 0.0)
+
+    def test_budget_equal_to_capacity_saturates(self) -> None:
+        caps = np.array([1.0, 2.0, 0.5])
+        a, _ = solve_capped_waterfilling(np.array([10.0, -5.0, 0.0]), 3.5, caps)
+        np.testing.assert_array_equal(a, caps)
+
+    def test_binding_cap_redirects_to_next_deficit(self) -> None:
+        # Uncapped: all 6 to asset 0. Capped at 2: the rest levels assets 0..2.
+        a, _ = solve_capped_waterfilling(np.array([10.0, 1.0, 0.0]), 6.0, np.array([2.0, 9.0, 9.0]))
+        np.testing.assert_allclose(a, [2.0, 2.5, 1.5], atol=1e-12)
+
+    def test_zero_caps_receive_nothing(self) -> None:
+        a, _ = solve_capped_waterfilling(np.array([5.0, 1.0]), 1.0, np.array([0.0, math.inf]))
+        np.testing.assert_array_equal(a, [0.0, 1.0])
+
+    @pytest.mark.parametrize(
+        ("d", "b", "caps"),
+        [
+            ([1.0, 1.0], 3.0, [1.0, 1.0]),  # infeasible
+            ([1.0, 1.0], -1.0, [1.0, 1.0]),
+            ([1.0, 1.0], 1.0, [1.0]),
+            ([1.0, 1.0], 1.0, [-1.0, 5.0]),
+            ([1.0, 1.0], 1.0, [math.nan, 5.0]),
+        ],
+    )
+    def test_invalid_inputs_raise(self, d: list[float], b: float, caps: list[float]) -> None:
+        with pytest.raises(ValueError):
+            solve_capped_waterfilling(np.asarray(d), b, np.asarray(caps))
+
+
+
+# --------------------------------------------------------------------------- #
+# Grouped capped waterfilling (bounds on each group's total)
+# --------------------------------------------------------------------------- #
+
+GroupedProblem = tuple[FloatArray, float, FloatArray, NDArray[np.int64], FloatArray, FloatArray]
+
+
+def random_grouped_problem(seed: int) -> GroupedProblem:
+    """Random feasible instance: some groups bounded below, some above, some free."""
+    rng = np.random.default_rng(60_000 + seed)
+    n = int(rng.integers(2, 26))
+    m = int(rng.integers(1, min(n, 5) + 1))
+    g = np.concatenate((np.arange(m), rng.integers(0, m, n - m))).astype(np.int64)
+    rng.shuffle(g)
+    d = rng.normal(0.0, 1.0, n)
+    caps = rng.uniform(0.0, 2.0, n)
+    caps[rng.random(n) < 0.15] = 0.0
+    capacity = np.array([caps[g == k].sum() for k in range(m)])
+    lower = np.where(rng.random(m) < 0.5, capacity * rng.uniform(0.0, 0.6, m), 0.0)
+    upper = np.where(
+        rng.random(m) < 0.5, lower + (capacity - lower) * rng.uniform(0.0, 1.0, m), np.inf
+    )
+    hi = np.minimum(upper, capacity)
+    budget = float(lower.sum() + (hi.sum() - lower.sum()) * rng.uniform(0.0, 1.0))
+    return d, budget, caps, g, lower, upper
+
+
+def grouped_reference(
+    d: FloatArray, b: float, caps: FloatArray, g: NDArray[np.int64], lo: FloatArray, up: FloatArray
+) -> FloatArray:
+    """Nested bisection: global level ν, then each bound-active group's own level."""
+    m = int(g.max()) + 1
+    hi = np.minimum(up, np.array([caps[g == k].sum() for k in range(m)]))
+
+    def tau(level: float, k: int) -> float:
+        return float(np.clip(d[g == k] + level, 0.0, caps[g == k]).sum())
+
+    def solve_level(fn: object, target: float) -> float:
+        lo_v, hi_v = -float(np.abs(d).max()) - 10.0, float(np.abs(d).max() + caps.max()) + 10.0
+        for _ in range(300):
+            mid = 0.5 * (lo_v + hi_v)
+            if fn(mid) < target:  # type: ignore[operator]
+                lo_v = mid
+            else:
+                hi_v = mid
+        return 0.5 * (lo_v + hi_v)
+
+    nu = solve_level(lambda v: sum(min(max(tau(v, k), lo[k]), hi[k]) for k in range(m)), b)
+    out = np.clip(d + nu, 0.0, caps)
+    for k in range(m):
+        t = tau(nu, k)
+        if t < lo[k] - 1e-12 or t > hi[k] + 1e-12:
+            bound = lo[k] if t < lo[k] else hi[k]
+            nu_k = solve_level(lambda v, k=k: tau(v, k), bound)
+            out[g == k] = np.clip(d[g == k] + nu_k, 0.0, caps[g == k])
+    return out
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_grouped_waterfilling_feasibility(seed: int) -> None:
+    d, b, caps, g, lower, upper = random_grouped_problem(seed)
+    a, _, _ = solve_grouped_waterfilling(d, b, caps, g, lower, upper)
+    assert abs(math.fsum(a) - b) < BUDGET_TOL
+    assert np.all(a >= 0.0) and np.all(a <= caps)
+    for k in range(int(g.max()) + 1):
+        total = math.fsum(a[g == k])
+        assert lower[k] - 1e-9 <= total <= upper[k] + 1e-9
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_grouped_waterfilling_kkt(seed: int) -> None:
+    d, b, caps, g, lower, upper = random_grouped_problem(seed)
+    a, nu, group_nu = solve_grouped_waterfilling(d, b, caps, g, lower, upper)
+    tol = 1e-7
+    np.testing.assert_allclose(a, np.clip(d + group_nu[g], 0.0, caps), atol=tol)
+    for k in range(int(g.max()) + 1):
+        total = math.fsum(a[g == k])
+        at_lower = total <= lower[k] + 1e-9
+        at_upper = total >= upper[k] - 1e-9
+        if at_lower and not at_upper:
+            assert group_nu[k] >= nu - tol  # pushed to absorb more than the global level
+        elif at_upper and not at_lower:
+            assert group_nu[k] <= nu + tol
+        elif not (at_lower or at_upper):
+            free = (a[g == k] > 1e-12) & (a[g == k] < caps[g == k] - 1e-12)
+            if free.any():
+                assert group_nu[k] == pytest.approx(nu, abs=tol)
+
+
+@pytest.mark.parametrize("seed", SEEDS)
+def test_grouped_waterfilling_matches_nested_bisection(seed: int) -> None:
+    d, b, caps, g, lower, upper = random_grouped_problem(seed)
+    a, _, _ = solve_grouped_waterfilling(d, b, caps, g, lower, upper)
+    np.testing.assert_allclose(a, grouped_reference(d, b, caps, g, lower, upper), atol=1e-8)
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_grouped_waterfilling_without_bounds_is_capped_waterfilling(seed: int) -> None:
+    d, budget, caps = random_capped_problem(seed)
+    for g in (np.zeros(d.size, dtype=np.int64), np.arange(d.size, dtype=np.int64)):
+        a, _, _ = solve_grouped_waterfilling(d, budget, caps, g)
+        ref, _ = solve_capped_waterfilling(d, budget, caps)
+        scale = max(1.0, float(np.max(np.abs(d))))
+        np.testing.assert_allclose(a, ref, rtol=0.0, atol=1e-9 * scale)
+
+
+def test_grouped_waterfilling_closed_form() -> None:
+    """Group 0 must take at least 2 although its deficits are small; group 1 is capped at 0.5."""
+    d = np.array([0.1, 0.1, 3.0, 3.0, 1.0])
+    g = np.array([0, 0, 1, 1, 2])
+    a, _, _ = solve_grouped_waterfilling(
+        d, 4.0, np.full(5, 10.0), g, np.array([2.0, 0.0, 0.0]), np.array([np.inf, 0.5, np.inf])
+    )
+    np.testing.assert_allclose(a, [1.0, 1.0, 0.25, 0.25, 1.5], atol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"group_lower": [5.0, 0.0]}, "capacity"),  # lower bound above the group's capacity
+        ({"group_lower": [1.0, 1.5]}, "budget"),  # sum of lower bounds above the budget
+        ({"group_upper": [0.5, 0.5]}, "budget"),  # budget above the bounded capacity
+        ({"group_upper": [-1.0, 1.0]}, "upper"),
+    ],
+)
+def test_grouped_waterfilling_infeasible_raises(kwargs: dict[str, list[float]], message: str) -> None:
+    d, caps, g = np.zeros(4), np.ones(4), np.array([0, 0, 1, 1])
+    with pytest.raises(ValueError, match=message):
+        solve_grouped_waterfilling(d, 2.0, caps, g, **kwargs)
+
+
+@pytest.mark.parametrize("g", [[0, 2], [0, -1], [0.0, 1.0], [0]])
+def test_grouped_waterfilling_rejects_bad_labels(g: list[float]) -> None:
+    with pytest.raises(ValueError):
+        solve_grouped_waterfilling(np.zeros(2), 1.0, np.ones(2), np.asarray(g))
