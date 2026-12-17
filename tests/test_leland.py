@@ -253,3 +253,17 @@ class TestEdgeCases:
             impulse_band(0.4, 0.001, -1.0, 1e-6)
         with pytest.raises(ValueError):
             leland_halfwidth(0.4, 0.001, 1.5, 0.01, 0.0)
+
+
+@pytest.mark.parametrize("seed", range(50))
+def test_impulse_band_meets_the_dai_yao_optimality_conditions(seed: int) -> None:
+    """Dai & Yao (2011), Thm 5.2: g(U) = g(u) = k and the area of g - k over [u, U] is f."""
+    rng = np.random.default_rng(seed)
+    w, lam = float(rng.uniform(0.01, 0.99)), float(10.0 ** rng.uniform(-0.5, 1.2))
+    k, f = float(10.0 ** rng.uniform(-5.0, -1.5)), float(10.0 ** rng.uniform(-7.0, -2.0))
+    outer, inner = impulse_band(w, k, lam, f)
+    a = 2.0 * lam / (3.0 * (w * (1.0 - w)) ** 2)  # driftless solution g(x) = b x - a x^3
+    b = a * (outer**2 + outer * inner + inner**2)  # g(outer) = g(inner)
+    area = b * (outer**2 - inner**2) / 2.0 - a * (outer**4 - inner**4) / 4.0
+    assert b * outer - a * outer**3 == pytest.approx(k, rel=1e-8)
+    assert area - k * (outer - inner) == pytest.approx(f, rel=1e-8)

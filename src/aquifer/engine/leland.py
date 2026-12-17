@@ -91,9 +91,13 @@ which has a unique root. Its limits reproduce published results exactly:
   :math:`U^4 = 6\theta f = (12/\gamma)\,w^2(1-w)^2 F/W`, i.e. Altarovici,
   Muhle-Karbe & Soner (2015), eq. (2.5).
 
-**Status:** the interior (both costs positive) is a heuristic of this project.
-No paper stating this combined formula has been found; see
-``docs/KNOWN_ISSUES.md``.
+**Optimality.** Under this approximation the band is the exact optimum among all
+policies. Dai & Yao (2011, Theorems 5.2 and 5.3) prove that a control band is optimal
+for a Brownian motion with convex holding cost and fixed plus proportional adjustment
+costs. With :math:`g(x) = bx - 2x^3/(3\theta)`, their conditions
+:math:`g(U) = g(u) = k` and :math:`\int_u^U (g - k)\,dx = f` are the first-order
+conditions above. What stays approximate is the small-cost reduction itself: no drift
+and a constant variance rate.
 
 References: ``docs/references.md``.
 """
