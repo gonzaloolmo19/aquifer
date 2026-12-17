@@ -1,0 +1,343 @@
+# Known issues
+
+Register of known problems, approximations and open questions in the Phase 1 engine.
+Research-correctness issues come first. Sources are listed in [`references.md`](references.md).
+
+**Severity**
+- **High**: the result may be quantitatively wrong.
+- **Medium**: a modelling approximation or a heuristic presented as theory.
+- **Low**: an engineering limitation or a documentation inaccuracy.
+
+**Status**
+- **Open**: unresolved.
+- **By design**: a documented choice; revisit if the requirements change.
+- **Fixed**: kept for history.
+
+How to add an entry: append it with the next free ID, never renumber, and update *Status*
+in place.
+
+---
+
+## A. Research and paper-implementation correctness
+
+### R1 — Leland band formula may not match the literature · High · **Fixed**
+- **Where:** `src/aquifer/engine/leland.py` (`leland_raw_halfwidth`).
+- **Problem:** The code implements the project-spec formula
+  `Δ = (3·c·w*(1−w*)·σ_rel² / (2γ))^{1/3}`. The single-risky-asset asymptotics usually
+  attributed to Janeček & Shreve (2004) have, from prior knowledge, the form
+  `Δ ≈ (3/(2γ)·c·w*²(1−w*)²)^{1/3}`. That form is **squared** in w*(1−w*), has **no explicit
+  σ**, and its constants depend on the cost convention (one-way vs round-trip).
+- **Impact:** Only the cube-root scaling in c is supported. The band's dependence on w* and σ,
+  and its absolute size, may be wrong.
+- **Fix:** Derive the formula, or check it against the full text of Janeček & Shreve (2004) or
+  Guasoni & Muhle-Karbe (2013). State the cost convention and what σ_rel means.
+- **Resolution (2026-11-07):** Confirmed wrong after reading the full texts.
+  - It is 3.4× too narrow in Leland's Table I case, scales with w*(1−w*) instead of
+    w*²(1−w*)², and carries a σ that cancels.
+  - It was replaced by `Δ = (3k·w*²(1−w*)²/(4λ))^{1/3}` (general core `(3k q w²/(4λ v))^{1/3}`).
+  - The new formula reproduces Guasoni–Muhle-Karbe eq. (3.26) and Muhle-Karbe–Reppen–Soner
+    eq. (4.15) exactly, and is within 1–3 % of Leland's exact Table I for k/λ ≤ 0.01.
+  - Tests: `tests/test_leland.py`.
+
+### R2 — Overstated attribution in the `leland.py` docstring · Low · **Fixed**
+- **Problem:** The docstring says the half-width formula is given by "Leland 2000; Davis & Norman
+  1990; Janeček & Shreve 2004".
+  - Davis & Norman (1990) solve the problem exactly, as a free boundary; they give no cube-root
+    asymptotic.
+  - Leland (2000) computes multi-asset regions numerically.
+  - None of the three was checked to contain this exact expression.
+- **Resolution:** The docstring was rewritten with verified attributions and equation numbers.
+
+### R3 — Framework mismatch: exogenous target vs Merton fraction · Medium · **Fixed**
+- **Problem:** The asymptotic band results are derived around the Merton fraction
+  π* = μ/(γσ²) of a CRRA investor (Davis & Norman; Janeček & Shreve). The engine instead uses an
+  exogenous target w* (Leland-style) with an independent γ. The band formula assumes the two
+  coincide.
+- **Impact:** The γ that sets the band width is not tied to the γ implied by w*, so the band is
+  a heuristic rather than an optimum.
+- **Resolution:** The engine now uses Leland's framework, which is built for exactly this case:
+  an exogenous target and a separate price of tracking error λ (`tracking_aversion`). Leland
+  notes that managers often price tracking error above the λ implied by w*.
+
+### R4 — Safety clip window [0.15, 0.25]·w* is a heuristic that dominates the formula · Medium · **Fixed**
+- **Where:** `calculate_leland_band` defaults.
+- **Problem:**
+  - The clip ratios come from the spec, not from any paper.
+  - The window spans a factor of 5/3, which is less than 2 = ∛8, so the cube-root law can never
+    be fully observed (proven in the tests).
+  - With realistic costs (5–20 bp) the floor binds almost always. Example: with w* = 0.3 and
+    σ = 0.2, the formula only exceeds the floor above ≈ 217 bp. The band is then effectively
+    0.15·w* and the Leland formula is unused.
+- **Resolution:** The clip is now off by default (0, ∞) and kept only as an option. With the
+  correct formula, Δ/w* ∝ w*^{−1/3}(1−w*)^{2/3}, so small assets get relatively wider bands that
+  the old clip would have cut. A fixed cost is now modelled explicitly (R15).
+
+### R5 — Per-asset box bands are exact only for uncorrelated assets · Medium · By design
+- **Problem:** The engine uses independent bands per asset, i.e. a rectangular no-trade
+  region. Liu (2004) supports this decoupling only for uncorrelated assets. With correlations the
+  region is not a box (Muthuraman & Kumar 2006), and Leland (2000) obtains non-rectangular
+  multi-asset regions.
+- **Impact:** Some trades are unnecessary and some necessary ones are missed when assets are
+  correlated.
+- **Quantified (Leland Sec. IX base case, ρ = 0.2, k = 1 %, λ = 1.3):** the per-asset band
+  [0.327, 0.473] matches Leland's exact cross-section [0.327, 0.469]. However, the box corner
+  (0.473, 0.473) is outside the exact region, whose diagonal corner is (0.462, 0.462). The box
+  is too permissive when two correlated assets deviate together, and the error grows with ρ
+  (Leland: ρ = 0.7 visibly skews the region).
+
+### R6 — Default κ = 0.7 is not justified by the stated cost model · Medium · **Fixed**
+- **Problem:** The objective being minimised, volume in transit, is a **proportional** cost.
+  With proportional costs only, the theory says to trade to the boundary, κ = 1 (Davis & Norman
+  1990; Holden & Holden 2013). κ < 1 is optimal only with fixed or flat costs (Øksendal & Sulem
+  2002; Altarovici, Reppen & Soner 2017; Holden & Holden 2013).
+- **Resolution:** κ is now derived from an explicit fixed cost per rebalancing event
+  (`RebalanceConfig.fixed_cost`, via `impulse_band`). F = 0 gives κ = 1, the theory for
+  proportional costs. A manual `buffer_ratio` override remains. See R15 for the status of the
+  model.
+
+### R7 — Inner buffer w* ± κΔ is a heuristic parametrisation · Medium · **Fixed** (superseded by R15)
+- **Problem:** In the fixed-plus-proportional literature (Øksendal & Sulem 2002; Altarovici,
+  Reppen & Soner 2017) the inner and outer boundaries come jointly out of the cost structure.
+  They are not a constant fraction κ of the proportional-cost band, and they need not be
+  symmetric around w*.
+
+### R8 — Literature claims verified only from abstracts or secondary sources · Medium · Open (partly fixed)
+- **Problem:** No paper's full text has been read. Claims attributed to Liu (2004), Øksendal &
+  Sulem (2002), Holden & Holden (2013), Dybvig (2005) and Arjmandi (2023) rest on abstracts,
+  search snippets or citations in other works. Several entries in `references.md` are cited
+  from prior knowledge only.
+- **Fix:** Read the originals before citing them in any external document.
+- **Progress (2026-11-07):** The following have now been read in full or in their relevant
+  sections, and their equations checked:
+  - Leland (1999);
+  - Guasoni–Muhle-Karbe (2013);
+  - Muhle-Karbe–Reppen–Soner (2017);
+  - Kallsen–Muhle-Karbe (2017);
+  - Altarovici–Muhle-Karbe–Soner (2015).
+
+  Still unread: Liu (2004), Øksendal & Sulem (2002), Holden & Holden (2013), Dybvig (2005),
+  Arjmandi (2023), Altarovici–Reppen–Soner (2017), Dixit (1991), Dumas (1991).
+
+### R9 — Saturated-regime remainder split deviates from the QP optimum · Low · By design
+- **Where:** `waterfill` (saturated branch).
+- **Problem:** When Σw* < 1 and all deficits are covered, the remainder is split
+  proportionally to w* (spec rule). The quadratic objective would split it **equally** (KKT).
+  With Σw* = 1 the branch only ever has a zero remainder, so the deviation is unreachable there.
+
+### R10 — Tracking-error tie-break ignores covariance · Medium · By design
+- **Where:** (P2) in `rebalance.py`, and `waterfill`.
+- **Problem:** The engine minimises ½‖x − w*‖² in plain weight space. True tracking error is
+  (x − w*)ᵀ Σ (x − w*). Correlated or volatile assets are treated like any other.
+
+### R11 — Costs, asymmetry and taxes not modelled · Medium · Open
+- **Problem:**
+  - Sale proceeds are not reduced by transaction costs (gross transfer).
+  - Buy and sell costs are assumed equal.
+  - Capital-gains taxes are ignored. Leland (2000) shows that taxes widen the sell side of the
+    band substantially.
+
+### R12 — Single-period (myopic) decision · Medium · Open
+- **Problem:** `plan_rebalance` is optimal for one decision instant. The continuous-time
+  literature is dynamic. In particular, the engine ignores **expected future inflows**: waiting
+  for next month's contribution may avoid a sale that the engine executes today.
+- **Fix:** Consider a "defer if the next inflow cures the breach" rule, or a multi-period model.
+
+### R13 — First-order symmetric bands vs Leland's drift-skewed bands · Low · By design
+- **Problem:** The asymptotic band is symmetric around w*. Leland's exact bands are skewed by
+  the drift of the weights. In Table I (w* = .6, k = .001, λ = 1) the exact band extends 0.038
+  below and 0.033 above, against ±0.035 from the formula.
+- **Fix (if needed):** Add Leland's drift term a_i (eq. 3) through a second-order correction, or
+  solve his single-asset ODE (eqs. 12–17) exactly.
+
+### R14 — Asymptotic band too narrow when k/λ is large · Medium · By design
+- **Problem:** Against Leland's exact Table I the small-cost half-width errs by −1.2 % at
+  k/λ = .001, −3.1 % at .01, −10.5 % at .05 and −17.3 % at .1, always too narrow.
+  `asymptotic_ratio` exposes k/λ as a diagnostic.
+- **Fix (if needed):** Use the exact single-asset solution (Leland eqs. 12–17) when k/λ > 0.01.
+
+### R15 — Fixed-cost inner/outer band is a project heuristic · Medium · Open
+- **Where:** `impulse_band` (`leland.py`); used whenever `RebalanceConfig.fixed_cost > 0`.
+- **Problem:** The model is an own derivation: a renewal-reward ergodic cost for a driftless
+  Brownian deviation with outer boundary U and inner target u. No paper stating this combined
+  formula has been found.
+  - Its limits match published results exactly: F = 0 gives Leland/Janeček–Shreve; k = 0 gives
+    Altarovici–Muhle-Karbe–Soner eq. (2.5).
+  - The interior (both costs positive) has not been checked against a published table.
+    Altarovici–Reppen–Soner (2017) has numerical results; Dixit (1991) treats the
+    one-dimensional case. Neither has been read.
+- **Fix:** Read Dixit (1991) and Altarovici–Reppen–Soner (2017) and compare.
+
+### R16 — Pro-rata counter-leg assumption in effective costs · Low · By design
+- **Problem:** Leland trades each risky asset against a free cash asset. In a fully invested
+  portfolio there is no free leg, so `effective_costs` adds Σ_{j≠i} w_j k_j/(1−w_i), assuming the
+  opposite trade is spread pro rata. The actual joint transfer picks counterparties by
+  waterfilling, and inflow-funded buys have no counter-leg at all.
+- **Update (transfer groups):** The counter-leg is now averaged over the other members of
+  the asset's **own transfer group**, because money cannot leave it. A locked asset, or the
+  only member of its group, pays only its own cost k_i, since it is only bought with cash.
+
+### R17 — Fixed cost applied per asset, events are portfolio-wide · Medium · By design
+- **Problem:** `impulse_band` charges F per asset independently. In practice one rebalancing
+  event can repair several assets at once and share a single fixed cost. That would make κ
+  slightly too low and the outer bands slightly too wide.
+
+### R18 — Continuous-monitoring assumption · Medium · By design
+- **Problem:** All band results assume continuous monitoring. With discrete checks (e.g.
+  monthly), weights overshoot the boundary between checks, and κ = 1 no longer implies
+  continuous micro-trading.
+- **Fix (if needed):** Use a discrete-monitoring correction or a simulation study.
+
+### R19 — Taxable sales are not modelled; locked assets are fixed only by inflows · Medium · By design
+- **Where:** transfer groups (`group_ids` / `Asset.transfer_group`).
+- **Problem:** The engine never sells a locked asset, such as a listed ETF, which cannot be
+  transferred tax-free in Spain (art. 94.1.a LIRPF; excluded since Ley 11/2021). It also never
+  moves money out of a closed group. As a result:
+  - an overweight locked asset is corrected only by diluting it with inflows;
+  - a whole group that is overweight (overflow) keeps its excess;
+  - both are reported as `unresolved`.
+- **Not modelled either:**
+  - the destination fund of a traspaso inheriting the original cost basis;
+  - FIFO lots;
+  - the 2-month rule on losses;
+  - progressive savings-tax brackets.
+- **Fix (future):** Give each asset a sell cost (commission + embedded tax ≈ rate ×
+  max(0, 1 − basis/value)) and pose rebalancing as a **min-cost flow** with costs that depend on
+  origin and destination (in-group transfer ≈ free; leaving a group = taxable sale). Solve it
+  with an LP solver such as HiGHS. Adding integer ETF shares and minimum orders would make it a
+  MILP. This design was discussed and deferred in favour of the simpler lock system.
+
+### R20 — Residual-violation tie-break across groups is a levelling rule · Low · By design
+- **Where:** case B2 of the grouped transfer (cash cannot even cover the breaches that no
+  transfer can repair).
+- **Problem:** The total residual violation (L0) and the transit (L1) are minimal. The split of
+  the cash among those breaches levels the buyers' shortfalls by grouped waterfilling, as the
+  former no-sales path did, rather than solving the exact quadratic tie-break of cases A/B1.
+
+### R21 — Avoidable band breaches with κ < 1 and closed groups or locked assets · High · Open
+- **Where:** `minimal_internal_transfer` (`rebalance.py`), the overflow step and case B2.
+- **Problem:** The module docstring claims that the residual band violation (L0) is minimal in
+  every case. That holds only when the inner and outer bands coincide (κ = 1). With
+  `fixed_cost > 0` or `buffer_ratio < 1`, the boxes of breached assets stop at the **inner**
+  buffer, and the fallback cases never relax them to the **outer** band.
+  - Overflow: a breached-low fund is filled only to its inner buffer, so an overweight fund in
+    the same group keeps an excess that the first one could still absorb.
+  - B2: cash is levelled on shortfalls to the inner buffer, so an asset can be left outside its
+    outer band although the cash was enough to bring it in.
+- **Example (B2, F = 5, all costs 0.001):** two locked ETFs and one fund, w* = [0.3, 0.3, 0.4],
+  W = [9700, 4020, 6280], C = 600. Reaching the outer bands takes 430.3 (ETF 2) and 106.6 (fund).
+  The engine gives 408.0 and 192.0, and ETF 2 stays `unresolved`.
+- **Quantified (2026-12-17, against a linear program):** with κ = 1, 0 of 4000 random portfolios
+  deviate. With a fixed cost, 205 of 4000 do. In a three-asset, 20 000 EUR family
+  (F = 5, C = 200) it is 171 of 4000, with a median avoidable violation of 2.3 weight points.
+- **Not affected:** the default configuration (`fixed_cost = 0`), or a single group with sales on.
+- **Fix:** When the inner boxes are infeasible for a group, relax them to the outer band before
+  accepting a residual breach. Add a test that compares L0 with an independent solver.
+
+---
+
+## B. Modelling and API limitations
+
+### M1 — Withdrawals (C < 0) unsupported · Medium · Open
+Vanguard's guidance is to take withdrawals from overweight assets. The joint formulation extends
+naturally to C < 0, but validation currently rejects it.
+
+### M2 — `plan_rebalance` requires Σw* = 1; `waterfill` accepts Σw* ≤ 1 · Low · Open
+The two modules disagree. The internal-transfer feasibility proof needs Σw* = 1. An implicit
+cash target would need an explicit cash pseudo-asset with its own band.
+
+### M3 — No minimum trade size, integer shares or fixed fees · Medium · Open
+Trades of any size can be emitted, including fractions of a cent (e.g. tiny waterfilling
+allocations). A real execution layer needs rounding and a minimum ticket.
+
+### M4 — Sales-off mode levels absolute shortfalls · Low · By design
+When cash cannot cure every low breach, it equalises the gaps in weight units. A large and a
+small asset with equal absolute gaps get equal cash. A relative gap (gap / w*) may be preferable.
+
+### M5 — `breached_low` semantics under large inflows · Low · By design
+Breaches are detected on weights diluted by the inflow, W/(W_tot + C). A large inflow flags
+many assets as `breached_low` that the cash then cures with no sales. That a band is breached
+does not mean a problem remains; `unresolved` reports what is actually left.
+
+### M6 — Degenerate Leland inputs collapse silently · Low · By design
+`w* ≤ 0`, `w* ≥ 1`, `σ_rel = 0` and `c = 0` all return a collapsed band `(w*, w*, 0)` without an
+error. A negative w* is probably a caller bug. With `c = 0` every deviation counts as a breach
+and triggers a trade.
+
+### M7 — σ_rel and γ are unspecified inputs · Medium · **Fixed**
+How σ_rel ("relative volatility") is defined and estimated is not specified, and the estimation
+noise is not modelled. γ = 3 is an arbitrary default.
+**Resolution:** σ cancels in the fully invested band, so no volatility input is needed any more.
+σ_rel corresponds to Leland's q_ii = Var(R_i − R_W) and remains available in the general
+`leland_halfwidth`. γ was replaced by Leland's `tracking_aversion` λ, default 1.5 (= γ/2 with
+γ = 3). It is still a user choice.
+
+### M8 — Order decomposition minimises volume, not the number of orders · Low · By design
+- **Where:** `aquifer.portfolio._decompose_orders`.
+- **Problem:** Inside each group, sellers and buyers are paired greedily, largest first. This
+  gives at most #sellers + #buyers − 1 traspasos. Finding the minimum number of orders is
+  NP-hard (subset-sum structure), so it is not attempted. Which buyers are paid with cash and
+  which with traspasos is a deterministic choice, not an optimised one. Amounts below
+  1e-9 × portfolio value are dropped as rounding dust.
+
+### M9 — Contribution limits and transfer delays are not modelled · Low · Open
+- **Problem:**
+  - The engine sends cash wherever it is most useful, but some vehicles cap contributions,
+    e.g. Spanish pension plans have an annual limit.
+  - A traspaso takes several business days. That cost enters only through `transfer_cost`; the
+    sequencing of orders is not modelled.
+
+### M10 — Report shows the pre-inflow weight next to a post-inflow status · Low · Open
+`AssetLine.weight` is `W / W_tot`, but `status` is decided on `W / (W_tot + C)`. Example: a
+portfolio exactly on target that receives a 100 % inflow shows 40.0 % inside [36.1 %, 43.9 %]
+and `breached_low`. Show the diluted weight, or both. See also M5.
+
+### M11 — `Asset.cost` defaults to 0, which silently removes the band · Medium · Open
+With no cost there is no band, so any deviation triggers a transfer, even one of 0.01. In one
+simulated 120-month path (three funds, monthly inflow) the default gave 164 transfers, against 9
+with `cost = 0.001`. Make the cost mandatory, or warn when it is 0. See also M6.
+
+### M12 — `Asset` accepts numeric strings and fails later · Low · Open
+`Asset("X", 1.0, "5000")` passes validation because the value is checked as `float(value)` but
+stored unconverted. `rebalance` then raises an unrelated `TypeError`. This matters as soon as
+portfolios are loaded from CSV. Store the converted value or reject strings.
+
+---
+
+## C. Numerical and engineering
+
+### N1 — Absolute budget tolerance 1e-7 limited by float64 · Low · By design
+`|Σu − C| < 1e-7` is guaranteed only while max uᵢ ≲ 9·10⁸. Above that, an absolute 1e-7 is below
+float64 resolution. A relative tolerance would scale better.
+
+### N2 — Rounding noise reported as sales · Low · **Fixed**
+`plan_rebalance` computed trades as `x·V − W`, which leaked noise of about 1e-13 € into
+untouched assets. A phantom sale was reported (`sales_executed=True`). It now scales the
+weight-space trades, which are exactly 0 for untouched assets, and liquidates exactly where
+x = 0. Caught by `test_without_breaches_equals_waterfilling`.
+
+### N3 — Sequential inflow-then-transfer order was suboptimal · Medium · **Fixed**
+The first `plan_rebalance` invested the inflow first and repaired bands afterwards. Counterexample:
+w* = [0.1, 0.6, 0.3], W = [8, 58, 34], C = 2 sold 0.629 where 0 suffices. It is replaced by the
+joint formulation (transit = max(S, B − c, 0)·V). A regression test compares against the
+sequential policy.
+
+### N4 — Cross-module use of private helpers · Low · Open
+`rebalance.py` imports `_as_vector` and `_validate` from `waterfilling.py`. Move them to a shared
+`_validation.py` module.
+
+### N5 — Tested only on Python 3.14 · Low · Open
+The spec targets Python ≥ 3.11, but the local venv runs 3.14. There is no CI matrix.
+
+### N6 — `compute_bands` loops in Python · Low · By design
+O(n) Python-level calls to `calculate_leland_band`. This is negligible at portfolio sizes;
+vectorise if n grows large.
+
+### N7 — inf·0 = NaN in the band clip for zero-target assets · Low · **Fixed**
+With the clip turned off (`clip_max_ratio = ∞`), `∞ · w*` gave NaN for w* = 0 assets. It was
+caught by `filterwarnings = error` in `test_zero_target_asset_is_fully_liquidated`. An infinite
+ratio now means "no ceiling" explicitly.
+
+### N8 — Test suite aborts when unrelated pytest plugins are installed · Low · Open
+`filterwarnings = ["error"]` also turns plugin warnings into errors. With a system-wide pytest
+that has an old `pytest-asyncio`, the run stops before collecting any test. The project venv is
+not affected.
