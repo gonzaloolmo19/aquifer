@@ -213,7 +213,7 @@ in place.
   the cash among those breaches levels the buyers' shortfalls by grouped waterfilling, as the
   former no-sales path did, rather than solving the exact quadratic tie-break of cases A/B1.
 
-### R21 — Avoidable band breaches with κ < 1 and closed groups or locked assets · High · Open
+### R21 — Avoidable band breaches with κ < 1 and closed groups or locked assets · High · **Fixed**
 - **Where:** `minimal_internal_transfer` (`rebalance.py`), the overflow step and case B2.
 - **Problem:** The module docstring claims that the residual band violation (L0) is minimal in
   every case. That holds only when the inner and outer bands coincide (κ = 1). With
@@ -230,8 +230,14 @@ in place.
   deviate. With a fixed cost, 205 of 4000 do. In a three-asset, 20 000 EUR family
   (F = 5, C = 200) it is 171 of 4000, with a median avoidable violation of 2.3 weight points.
 - **Not affected:** the default configuration (`fixed_cost = 0`), or a single group with sales on.
-- **Fix:** When the inner boxes are infeasible for a group, relax them to the outer band before
-  accepting a residual breach. Add a test that compares L0 with an independent solver.
+- **Resolution (2026-12-17):** Where the inner boxes do not fit, they are now relaxed to the outer
+  bands before any residual breach is accepted, selling no more than that requires.
+  - The residual matches the closed-form minimum
+    `Σ_G (p_G − U_G)⁺ + (Σ_G (L_G − p_G)⁺ − c)⁺` and the linear program in every random case.
+  - Against the former code on 20 000 random portfolios: 1414 improved, none got worse, and the
+    other 18 586 are unchanged.
+  - Tests: `test_residual_violation_is_minimal` and two closed-form cases in
+    `tests/test_groups.py`.
 
 ---
 

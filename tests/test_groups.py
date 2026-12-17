@@ -1,7 +1,8 @@
 r"""Closed transfer groups (e.g. Spanish fund traspasos) and locked assets (e.g. ETFs).
 
 * Regression: with no groups the new algorithm reproduces the former single-pool
-  algorithm, kept below verbatim as an oracle.
+  algorithm, kept below verbatim as an oracle, except where the former one left
+  avoidable breaches.
 * Closure: money never leaves a group; locked assets are never sold.
 * Accounting and the transit lower bound hold for random group layouts.
 * Closed-form Spanish scenarios: traspasos between funds, inflows to ETFs, the
@@ -12,6 +13,7 @@ r"""Closed transfer groups (e.g. Spanish fund traspasos) and locked assets (e.g.
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -102,20 +104,29 @@ def expected_transit(plan: RebalancePlan, c_frac: float) -> float:
     hi = np.where(locked, np.maximum(hi, lo), hi)
     y = np.clip(p, lo, hi)
     fs, fb = np.maximum(p - y, 0.0), np.maximum(y - p, 0.0)
+    # Relaxation toward the outer bands, used only where the inner boxes do not fit.
+    up_seller = np.where(fs > 0.0, np.maximum(b.upper - hi, 0.0), 0.0)
+    up_other = np.where(fs > 0.0, 0.0, np.maximum(b.upper - hi, 0.0))
+    down_seller = np.where(fs > 0.0, np.maximum(lo - b.lower, 0.0), 0.0)
+    outer_need = np.where(fb > 0.0, np.maximum(b.lower - p, 0.0), 0.0)
     room = np.where(fs > 0.0, 0.0, hi - y)
     cap = np.where(fb > 0.0, 0.0, y - lo)
     comps = [np.flatnonzero(gid == g) for g in np.unique(gid[gid >= 0])]
     comps += [np.array([i]) for i in np.flatnonzero(locked)]
     full_part = active_sells = 0.0
-    deltas, ks = [], []
+    deltas, ks, shorts, downs = [], [], [], []
     for idx in comps:
         s, bb, r, k = fs[idx].sum(), fb[idx].sum(), room[idx].sum(), cap[idx].sum()
         if bb - s < 0.0 and s - bb > r + 1e-14:
-            full_part += bb + r  # an overflowing group sells only what fits inside
+            # an overflowing group sells only what fits inside
+            excess = s - bb - r - up_seller[idx].sum()
+            full_part += bb + r + min(max(excess, 0.0), up_other[idx].sum())
         else:
             active_sells += s
             deltas.append(bb - s)
             ks.append(k)
+            shorts.append(max(outer_need[idx].sum() - s - k, 0.0))
+            downs.append(down_seller[idx].sum())
     delta, kk = np.maximum(np.array(deltas + [0.0]), 0.0), np.array(ks + [0.0])
     hard = np.maximum(delta - kk, 0.0)
     if c_frac >= delta.sum():
@@ -124,7 +135,25 @@ def expected_transit(plan: RebalancePlan, c_frac: float) -> float:
         extra = delta.sum() - c_frac
     else:
         extra = float(np.where(hard > 0.0, kk, delta).sum())
+        short = np.where(hard > 0.0, np.array(shorts + [0.0]), 0.0)
+        reachable = np.minimum(short, np.array(downs + [0.0])).sum()
+        extra += min(max(short.sum() - c_frac, 0.0), reachable)
     return full_part + active_sells + extra
+
+
+def minimal_violation(plan: RebalancePlan, c_frac: float) -> float:
+    """Smallest reachable distance to the outer bands, from group totals only.
+
+    Money never leaves a group, so a group holding more than its upper bands keeps the
+    excess. Cash can fill what the groups lack to reach their lower bands. This bound
+    uses no part of the algorithm (inner buffers, cases or waterfilling).
+    """
+    p, b, gid = plan.pre_trade_weights, plan.bands, plan.group_ids
+    comps = [np.flatnonzero(gid == g) for g in np.unique(gid[gid >= 0])]
+    comps += [np.array([i]) for i in np.flatnonzero(gid == LOCKED)]
+    excess = math.fsum(max(p[i].sum() - b.upper[i].sum(), 0.0) for i in comps)
+    lacking = math.fsum(max(b.lower[i].sum() - p[i].sum(), 0.0) for i in comps)
+    return excess + max(lacking - c_frac, 0.0)
 
 
 # --------------------------------------------------------------------------- #
@@ -141,6 +170,13 @@ def test_without_groups_matches_former_algorithm(seed: int, allow_sales: bool) -
     p = v / total
     new = minimal_internal_transfer(p, w, bands, c / total, allow_sales=allow_sales)
     old = reference_single_pool(p, w, bands, c / total, allow_sales)
+    short_new = math.fsum(np.maximum(bands.lower - new.weights, 0.0))
+    short_old = math.fsum(np.maximum(bands.lower - old, 0.0))
+    if short_new < short_old - 1e-12:
+        # The only accepted difference: without sales, the former split of scarce cash
+        # could leave an avoidable breach (KNOWN_ISSUES R21).
+        assert not allow_sales
+        return
     np.testing.assert_allclose(new.weights, old, rtol=0.0, atol=1e-12)
 
 
@@ -184,6 +220,32 @@ def test_grouped_transit_matches_specification(seed: int) -> None:
     wealth = math.fsum(v) + c
     expected = expected_transit(plan, c / wealth) * wealth
     assert plan.transit_volume == pytest.approx(expected, rel=1e-9, abs=MONEY_TOL)
+
+
+@pytest.mark.parametrize("fixed_cost", [0.0, 5.0])
+@pytest.mark.parametrize("allow_sales", [True, False])
+def test_residual_violation_is_minimal(fixed_cost: float, allow_sales: bool) -> None:
+    """No breach is left that a legal trade could have avoided (KNOWN_ISSUES R21)."""
+    rng = np.random.default_rng(21)
+    cfg = RebalanceConfig(fixed_cost=fixed_cost, allow_sales=allow_sales)
+    for _ in range(1000):
+        n = int(rng.integers(2, 8))
+        w = rng.dirichlet(np.full(n, rng.choice([0.5, 2.0, 10.0])))
+        wealth = 10.0 ** rng.uniform(3.0, 6.0)
+        v = wealth * rng.dirichlet(np.maximum(w, 1e-3) * rng.choice([5.0, 30.0, 200.0]))
+        c = float(wealth * rng.choice([0.0, 0.003, 0.01, 0.05, 0.5]))
+        k = rng.choice([0.0, 0.0005, 0.001, 0.003], size=n)
+        groups = rng.integers(-1, 3, size=n)
+        plan = plan_rebalance(w, v, c, k, cfg, group_ids=groups)
+        if not allow_sales:
+            plan = replace(plan, group_ids=np.full(n, LOCKED))
+        total = math.fsum(v) + c
+        x = plan.final_values / total
+        above = np.maximum(x - plan.bands.upper, 0.0)
+        below = np.maximum(plan.bands.lower - x, 0.0)
+        violation = math.fsum(above) + math.fsum(below)
+        assert violation == pytest.approx(minimal_violation(plan, c / total), abs=1e-9)
+        assert math.fsum(plan.trades) == pytest.approx(c, abs=1e-6)
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -268,6 +330,28 @@ def test_overflowing_closed_group_keeps_the_excess() -> None:
     room = (up[1] - 0.21) + (up[2] - 0.19)
     assert plan.sells[0] == pytest.approx(room * 100.0, abs=1e-9)
     assert plan.unresolved.tolist() == [True, False, False, True, True]
+
+
+def test_cash_reaches_the_outer_band_before_the_inner_buffer() -> None:
+    """430.3 + 106.6 of the 600 suffice for both low assets, so neither stays outside."""
+    w, v = np.array([0.3, 0.3, 0.4]), np.array([9700.0, 4020.0, 6280.0])
+    cfg = RebalanceConfig(fixed_cost=5.0)
+    plan = plan_rebalance(w, v, 600.0, np.full(3, 0.001), cfg, group_ids=[LOCKED, LOCKED, 0])
+    lower = plan.bands.lower * 20_600.0
+    np.testing.assert_array_equal(plan.unresolved, [True, False, False])
+    assert plan.final_values[1] == pytest.approx(lower[1], rel=1e-12)
+    assert plan.buys[2] == pytest.approx(600.0 - (lower[1] - 4020.0), rel=1e-9)
+
+
+def test_overflowing_group_fills_its_funds_to_the_outer_band() -> None:
+    """The low fund absorbs up to its outer band; only the true excess stays in the other."""
+    w, v = np.array([0.4, 0.3, 0.3]), np.array([5800.0, 12_000.0, 2200.0])
+    cfg = RebalanceConfig(fixed_cost=5.0)
+    plan = plan_rebalance(w, v, 200.0, np.full(3, 0.001), cfg, group_ids=[0, 0, LOCKED])
+    top = plan.bands.upper * 20_200.0
+    assert plan.final_values[0] == pytest.approx(top[0], rel=1e-12)
+    assert plan.final_values[1] == pytest.approx(17_800.0 - top[0], rel=1e-12)
+    np.testing.assert_array_equal(plan.unresolved, [False, True, True])
 
 
 def test_two_groups_never_mix() -> None:

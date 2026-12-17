@@ -100,9 +100,11 @@ of the non-buyers is :math:`K_G = \sum (y - lo)`. Each locked asset is a
 singleton group with :math:`K = 0`.
 
 1. **Overflow.** A group that is too heavy (:math:`-\delta_G > R_G`) cannot
-   export its excess. Its non-sellers are filled to :math:`hi`, and the sellers
-   keep the overflow, levelled toward :math:`w^*`. This is an unavoidable residual
-   breach.
+   export its excess. Its non-sellers are filled to :math:`hi`. The sellers keep
+   the excess up to their outer bands, which avoids further sales; what does not
+   fit lifts the others to their outer bands. Only what exceeds every outer band
+   stays with the sellers, levelled toward :math:`w^*`. This is an unavoidable
+   residual breach.
 2. **Cash** :math:`c` versus the total deficit :math:`\Delta = \sum_G \delta_G^+`
    and the hard deficits :math:`h_G = (\delta_G - K_G)^+`, which no internal
    transfer can fund:
@@ -117,16 +119,23 @@ singleton group with :math:`K = 0`.
      :math:`U_G = \min(\delta_G, K_G)` and total :math:`\Delta - c`. Transit is
      :math:`\sum S_G + \Delta - c`.
    * **B2.** :math:`c < \sum h_G`. Soft deficits self-fund. Hard groups sell
-     their whole capacity and receive all the cash, and their buyers' shortfalls
-     are levelled. The remaining breaches are ``unresolved``.
+     their whole capacity and receive all the cash. Not every buyer can reach its
+     inner buffer, so the outer bands come first: buyers are lifted to them before
+     anyone goes further, and breached-high members may sell below their inner
+     buffer, down to their outer band, for what the cash does not cover. The rest
+     levels the buyers' shortfalls. Breaches that remain are ``unresolved``.
 
 Lexicographic objective:
 
-* **(L0)** minimal residual band violation;
-* **(L1)** minimal transit, i.e. sales, all of them in-group transfers;
+* **(L0)** minimal residual violation of the **outer** bands:
+  :math:`\sum_G (p_G - U_G)^+ + (\sum_G (L_G - p_G)^+ - c)^+`, where
+  :math:`p_G, L_G, U_G` are the group sums of the weights and outer band limits;
+* **(L1)** minimal transit, i.e. sales, all of them in-group transfers, given that
+  breached assets trade to their inner buffer wherever that is feasible;
 * **(L2)** closest to :math:`w^*`.
 
-L0 and L1 are exact in every case; L2 is exact in A and B1. With one group, A
+L0 is exact in every case, L1 in A and B1 (and in every case when
+:math:`u = U`); L2 is exact in A and B1. With one group, A
 and B1 reduce to the single-pool algorithm. With every asset locked, the result
 is the ``allow_sales=False`` path.
 
@@ -440,6 +449,89 @@ def _dense(comp: IntArray, mask: BoolArray) -> tuple[IntArray, IntArray]:
     return dense, present
 
 
+def _fund_hard_groups(
+    *,
+    inner_need: FloatArray,
+    outer_need: FloatArray,
+    proceeds: FloatArray,
+    cash: float,
+    sell_level: FloatArray,
+    sell_slack: FloatArray,
+    comp: IntArray,
+) -> tuple[FloatArray, FloatArray]:
+    r"""Case B2: share proceeds and cash that cannot lift every buyer to its inner buffer.
+
+    Reaching the **outer** band comes first. In order:
+
+    1. If the cash covers what the groups lack to reach the outer bands, every buyer
+       gets at least its ``outer_need`` and the rest levels the inner shortfalls.
+    2. Otherwise breached-high assets also sell from their inner buffer down to their
+       outer band, but only for what the cash does not cover.
+    3. If that is still not enough, the buyers' shortfalls are levelled without lifting
+       anyone past its outer band while another one is outside.
+
+    Args:
+        inner_need: Distance of each buyer to its inner buffer (0 for other assets).
+        outer_need: Distance of each buyer to its outer band (``<= inner_need``).
+        proceeds: Money each component already raises internally.
+        cash: New cash, to be spent in full.
+        sell_level: Sellers' current weight minus target, used to level extra sales.
+        sell_slack: Extra weight each seller can give up inside its outer band.
+        comp: Dense component index per asset.
+
+    Returns:
+        ``(cut, add)``: extra sales and purchases per asset.
+    """
+    m = proceeds.size
+    cut, add = np.zeros(comp.size), np.zeros(comp.size)
+    need_g = _group_sums(outer_need, comp, m)
+    short_g = np.maximum(need_g - proceeds, 0.0)
+    sellable_g = np.minimum(short_g, _group_sums(sell_slack, comp, m))
+    missing = math.fsum(short_g) - cash
+    extra = min(missing, math.fsum(sellable_g))
+    if extra > 0.0:
+        sellers = sell_slack > 0.0
+        dense, present = _dense(comp, sellers)
+        cut[sellers], _, _ = solve_grouped_waterfilling(
+            sell_level[sellers],
+            extra,
+            sell_slack[sellers],
+            dense,
+            group_upper=sellable_g[present],
+        )
+        proceeds = proceeds + _group_sums(cut, comp, m)
+
+    if missing <= 0.0:  # every buyer reaches its outer band; level the rest
+        base, caps = outer_need, inner_need - outer_need
+        own_g = np.maximum(proceeds - need_g, 0.0)
+        budget = math.fsum(proceeds) + cash - math.fsum(need_g)
+    else:
+        base, caps = np.zeros(comp.size), outer_need
+        own_g = np.minimum(proceeds, need_g)
+        budget = math.fsum(own_g) + cash
+        # A group whose own proceeds exceed its outer needs levels the rest internally.
+        for k in np.flatnonzero(proceeds > need_g).tolist():
+            members = comp == k
+            level, _ = solve_capped_waterfilling(
+                (inner_need - outer_need)[members],
+                float(proceeds[k] - need_g[k]),
+                (inner_need - outer_need)[members],
+            )
+            add[members] += level
+
+    buyers = inner_need > 0.0
+    dense, present = _dense(comp, buyers)
+    share, _, _ = solve_grouped_waterfilling(
+        (inner_need - base)[buyers],
+        max(budget, 0.0),
+        caps[buyers],
+        dense,
+        group_lower=own_g[present],
+    )
+    add[buyers] += base[buyers] + share
+    return cut, add
+
+
 def minimal_internal_transfer(
     current_weights: ArrayLike,
     weights_target: ArrayLike,
@@ -516,16 +608,24 @@ def minimal_internal_transfer(
 
     x = y.copy()
 
-    # 1. Overflow: a closed group too heavy to keep its proceeds inside its bands.
+    # 1. Overflow: a closed group too heavy to keep its proceeds inside its boxes.
+    # Every member starts at hi. The excess goes, in order, to the sellers up to their
+    # outer bands (no extra sale), to the others up to theirs, and back to the sellers.
+    outer_hi = np.maximum(hi, bands.upper)
     full = (delta < 0.0) & (-delta > r_g + _GROUP_TOL)
     for k in np.flatnonzero(full).tolist():
         members = comp == k
-        x[members & ~seller] = hi[members & ~seller]
-        sel = members & seller
-        keep, _ = solve_capped_waterfilling(
-            (w_star - y)[sel], float(-delta[k] - r_g[k]), (p - y)[sel]
-        )
-        x[sel] = y[sel] + keep
+        x[members] = hi[members]
+        excess = float(-delta[k] - r_g[k])
+        sel, others = members & seller, members & ~seller
+        for mask, top in ((sel, outer_hi), (others, outer_hi), (sel, np.maximum(p, outer_hi))):
+            if not mask.any():
+                continue
+            slack = (top - x)[mask]
+            step = min(excess, math.fsum(slack))
+            add, _ = solve_capped_waterfilling((w_star - x)[mask], step, slack)
+            x[mask] += add
+            excess -= step
     active = ~full
 
     surplus = np.where(active & (delta < 0.0), -delta, 0.0)
@@ -578,16 +678,19 @@ def minimal_internal_transfer(
                 x[members] -= cut
             in_hard = (hard > 0.0)[comp]
             x[in_hard & ~buyer] = lo[in_hard & ~buyer]
-            hard_buyers = in_hard & buyer
-            dense, present = _dense(comp, hard_buyers)
-            add, _, _ = solve_grouped_waterfilling(
-                forced_buy[hard_buyers],
-                math.fsum((s_g + k_g)[present]) + c,
-                forced_buy[hard_buyers],
-                dense,
-                group_lower=(s_g + k_g)[present],
+            # Sellers may go below their inner buffer, down to the outer band.
+            slack = np.where(seller & in_hard, np.maximum(lo - bands.lower, 0.0), 0.0)
+            cut, add = _fund_hard_groups(
+                inner_need=np.where(in_hard, forced_buy, 0.0),
+                outer_need=np.where(in_hard & buyer, np.maximum(bands.lower - p, 0.0), 0.0),
+                proceeds=np.where(hard > 0.0, s_g + k_g, 0.0),
+                cash=c,
+                sell_level=lo - w_star,
+                sell_slack=slack,
+                comp=comp,
             )
-            x[hard_buyers] = p[hard_buyers] + add
+            x -= cut
+            x[in_hard & buyer] = (p + add)[in_hard & buyer]
 
     trades = x - p
     unresolved = (x > bands.upper + breach_tol) | (x < bands.lower - breach_tol)
@@ -627,9 +730,10 @@ def plan_rebalance(
 
     Returns:
         :class:`RebalancePlan`. Invariants: ``sum(trades) == C`` and
-        ``sum(final_values) == W_tot + C`` (to rounding); ``transit_volume`` equals
-        the lower bound :math:`\max(S, B - c, 0)\cdot V`; with sales allowed every
-        final weight lies inside its outer band.
+        ``sum(final_values) == W_tot + C`` (to rounding). With a single group and
+        sales allowed, ``transit_volume`` equals the lower bound
+        :math:`\max(S, B - c, 0)\cdot V` and every final weight lies inside its
+        outer band. Otherwise ``unresolved`` marks only unavoidable breaches.
 
     Raises:
         ValueError: Invalid inputs, :math:`\sum w^* \ne 1`, or an empty
