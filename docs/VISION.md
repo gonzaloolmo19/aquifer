@@ -29,8 +29,8 @@ ETFs. It may be published for others and as a portfolio piece.
 6. Funds move between each other without tax. ETFs only receive new money for now. Selling
    one is wanted when the imbalance costs more than the tax (R19, decided 2026-12-18), which is
    why the operations log keeps FIFO lots. Measured in [`TAX.md`](TAX.md): Leland's tax-aware
-   rule sells about once in 10–100 years and still loses to never selling, so the engine keeps
-   ETFs unsold for now.
+   rule sells about once in 10–100 years and still loses to never selling. The engine keeps
+   ETFs unsold, and the recommendation only *alerts* when one passes its tax-aware band.
 7. A per-asset sell cost with taxes was considered and postponed, as too complex for its value.
 8. Formulas need a paper or an explicit justification. Known problems are written down.
 9. The engine does no I/O, ever. Code, comments and docs are in English.

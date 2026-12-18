@@ -244,8 +244,9 @@ in place.
     3–21 % of 1000 paths. With the factor premia removed it breaks even.
   - **Alternatives.** Ignoring the tax costs 2.5–12.6 bp/yr; yearly back to target costs
     6–18 bp/yr.
-  - **Decision pending with the user.** Keep the engine as is. At most, add an informational
-    check: show the tax-aware band and the estimated tax of a sale when an ETF passes it.
+  - **Decision (2026-12-18).** The engine is kept as is. `aquifer.alerts` adds informational
+    `drift_alerts` to the recommendation instead. An alert is raised when a component passes
+    its tax-aware band; it carries the estimated sale and tax. It is never an order.
 
 ### R20 — Residual-violation tie-break across groups is a levelling rule · Low · By design
 - **Where:** case B2 of the grouped transfer (cash cannot even cover the breaches that no

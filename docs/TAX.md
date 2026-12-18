@@ -114,13 +114,19 @@ reaches is 20–27 % against its 15 % target. Over the 1990–2026 history the p
 ## Recommendation
 
 - **Keep the engine as it is:** ETFs are never sold; contributions correct them.
-- If anything, add an **informational check** in the recommendation, not an order. When an ETF
-  is above its tax-aware band (e.g. above about 25 % for a 15 % target), show:
-  - the band;
-  - the estimated tax of selling back to it (`aquifer.tax.estimate_sale`);
-  - a note that the study above found no gain from selling.
+- **Implemented: an informational alert, not an order** (`aquifer.alerts`, the user's choice
+  on 2026-12-18). The rule is the one tested above, computed with the real FIFO lots and this
+  year's savings base. A component that ends above both its tax-aware band and the engine's
+  band is listed in the recommendation with:
+  - the edge;
+  - the sale back to the inner buffer and its gain;
+  - the estimated tax;
+  - a note that the study found no gain from selling on average.
 
-  This is a guard against extreme drift (a factor bubble), which the user can act on by hand.
+  It guards against extreme drift (a factor bubble), which the user can act on by hand.
+  - **Example.** Small cap value at 34 % against a 15 % target alerts above about 27 %.
+  - **Loss.** A position at a loss has almost no sale cost, so it alerts as soon as it leaves
+    the engine's band. The note then recalls the two-month rule.
 - **Not studied here: tax-loss harvesting.** This means selling an ETF at a loss and buying a
   non-homogeneous equivalent to avoid art. 33.5.f. Its value in Spain depends on having gains
   to offset, which traspasos mostly defer. Left for later.

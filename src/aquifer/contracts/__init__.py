@@ -21,7 +21,13 @@ from aquifer.contracts.plan import (
     Policy,
 )
 from aquifer.contracts.prices import PriceQuote
-from aquifer.contracts.recommendation import AssetStatus, OrderAdvice, Recommendation
+from aquifer.contracts.recommendation import (
+    AssetStatus,
+    DriftAlert,
+    OrderAdvice,
+    Recommendation,
+    TaxableSale,
+)
 
 __all__ = [
     "DEFAULT_FUND_GROUP",
@@ -31,6 +37,7 @@ __all__ = [
     "AssetStatus",
     "Contribution",
     "Currency",
+    "DriftAlert",
     "Isin",
     "Operation",
     "OperationKind",
@@ -39,6 +46,7 @@ __all__ = [
     "Policy",
     "PriceQuote",
     "Recommendation",
+    "TaxableSale",
     "isin_check_digit",
     "validate_isin",
 ]

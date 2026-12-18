@@ -154,6 +154,15 @@ reads.
   weight.
 - **Summary:** `has_transfers`, the assets left outside their band (`unresolved`), the gain
   realised so far this year, the warnings, and a SHA-256 digest of the input files.
+- **Drift alerts** (`drift_alerts`): components (a fund group, or one ETF) so far above
+  target that only a taxable sale would fix them. They are never acted on: see
+  [`TAX.md`](TAX.md). Each alert has:
+  - the weight after the orders, the target, and the edge it crossed (the tax-aware Leland
+    band, and at least the engine's band);
+  - the sale back to Leland's inner buffer, cheapest asset first, with the gain of each part
+    from the real FIFO lots;
+  - the estimated tax on this year's savings base;
+  - a note. For a loss, the note recalls the two-month rule of art. 33.5 LIRPF.
 
 ## Tax estimates (`aquifer.tax`)
 

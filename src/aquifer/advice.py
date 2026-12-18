@@ -1,7 +1,8 @@
 """From the data to a recommendation: the whole pipeline, without I/O.
 
 ``operations`` → :func:`~aquifer.holdings.replay` → :func:`~aquifer.valuation.value`
-→ :meth:`~aquifer.portfolio.Portfolio.rebalance` → :class:`Recommendation`.
+→ :meth:`~aquifer.portfolio.Portfolio.rebalance` → :class:`Recommendation`, with
+:func:`~aquifer.alerts.drift_alerts` for drifts only a taxable sale could fix.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Sequence
 
+from aquifer.alerts import drift_alerts
 from aquifer.contracts.ledger import Operation
 from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
@@ -93,6 +95,15 @@ def recommend(
                 unresolved=line.unresolved,
             )
         )
+    alerts = drift_alerts(
+        plan,
+        holdings,
+        valuation,
+        {a.isin: a.final_weight for a in assets},
+        {a.isin: a.upper_band for a in assets},
+        cash_inflow,
+        as_of,
+    )
     return Recommendation(
         as_of=as_of,
         cash_inflow=cash_inflow,
@@ -103,6 +114,7 @@ def recommend(
         unresolved=report.unresolved_ids,
         realized_gain_ytd=holdings.realized_gain(as_of.year),
         warnings=valuation.warnings,
+        drift_alerts=alerts,
         inputs_digest=inputs_digest,
     )
 
@@ -149,6 +161,24 @@ def format_recommendation(rec: Recommendation) -> str:
         "Diluted: weight with the new cash in the total; Status compares it to Band."
     )
     rows.append(f"Realised gain this year: {rec.realized_gain_ytd:,.2f} {rec.currency}")
+    if rec.drift_alerts:
+        rows.append("")
+        rows.append("Large drift (only a taxable sale would fix it; the engine does not sell):")
+        for alert in rec.drift_alerts:
+            rows.append(
+                f"  ! {alert.label}: {alert.final_weight:.1%} against a target of "
+                f"{alert.target_weight:.1%}; alert above {alert.alert_weight:.1%}"
+            )
+            for sale in alert.sales:
+                rows.append(
+                    f"      selling {sale.amount:,.2f} of {sale.name or sale.isin} would "
+                    f"realise {sale.gain:+,.2f}"
+                )
+            rows.append(
+                f"      back to {alert.sell_to_weight:.1%}: estimated tax "
+                f"{alert.tax:+,.2f} {rec.currency}"
+            )
+            rows.append(f"      {alert.note}")
     if rec.warnings:
         rows.append("")
         rows.append("Warnings:")
