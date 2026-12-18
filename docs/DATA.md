@@ -1,4 +1,4 @@
-# Data files and contracts (Phase 2)
+# Data files and contracts (Phases 2 and 3)
 
 aquifer keeps four kinds of data apart. Each has one format, one validated model in
 `aquifer.contracts`, and a JSON Schema (`aquifer schema --out DIR`).
@@ -7,7 +7,7 @@ aquifer keeps four kinds of data apart. Each has one format, one validated model
 |---|---|---|---|---|
 | Plan | `plan.toml` | Rarely | The investor | `Plan` |
 | Operations log | `ledger.csv` | On every operation | The investor (later the notifier) | `Operation` |
-| Prices | `prices.csv` | Daily | The investor, or a provider (Phase 3) | `PriceQuote` |
+| Prices | `prices.csv` | Each run of `aquifer fetch` | `aquifer fetch` (Phase 3), or the investor | `PriceQuote` |
 | Recommendation | JSON | Each run | aquifer | `Recommendation` |
 
 Holdings are **not** a file. Units, lots, cost basis and money in transit are derived from
@@ -19,12 +19,15 @@ code `ZZ`).
 ```
 aquifer recommend --plan examples/plan.toml --ledger examples/ledger.csv \
                   --prices examples/prices.csv [--cash 500] [--as-of 2026-12-18] [--json out.json]
+aquifer fetch     --plan private/plan.toml --prices private/prices.csv [--dry-run]
 aquifer holdings  --ledger examples/ledger.csv
 aquifer schema    --out schemas/
 ```
 
-Exit code 0 means success. Exit code 2 means invalid input; every problem is printed with its
-file, line and field.
+Exit codes:
+- 0 means success.
+- 1 means `fetch` needs a look: an asset could not be priced, or its new price was held back.
+- 2 means invalid input; every problem is printed with its file, line and field.
 
 ### Keeping your own portfolio private
 
@@ -75,13 +78,16 @@ target_weight = 0.50     # the weights of all assets sum to 1
 # cost = 0.0             # commission plus half the spread
 # transfer_group = "funds"
 # band_multiplier = 1.0  # e.g. 2.0 for a trend-following crisis shield (SHIELD.md)
+# price_source = "ft"    # "ft", "justetf" or "yahoo"; unset = the defaults (see below)
+# price_symbol = "..."   # the asset's code on that site, when the ISIN is not enough
 ```
 
 - A **fund** goes in the transfer group `"funds"` unless it names another. Funds of the same
   group can transfer money tax-free (art. 94.1.a LIRPF). An example of a separate group is
   pension plans, which transfer only among themselves.
-- An **ETF** cannot have a transfer group, because the tax-free regime excludes it. For now
-  the engine only buys ETFs; tax-aware ETF sales are KNOWN_ISSUES R19.
+- An **ETF** cannot have a transfer group, because the tax-free regime excludes it. The
+  engine only buys ETFs. A large drift that only a sale would fix is reported as a drift
+  alert ([`TAX.md`](TAX.md)).
 - `band_multiplier` widens or narrows an asset's band. It is a policy choice, not a cost.
   For a trend-following shield, 1.5–2 halves the transfers at no measurable cost
   ([`SHIELD.md`](SHIELD.md)).
@@ -138,8 +144,39 @@ date,isin,price,currency,source
 
 `currency` (default `EUR`) and `source` (default `manual`) are optional. The latest price on or
 before the valuation date is used. A price older than `policy.max_price_age_days` raises a
-warning. An asset that is held and has no price at all is an error. The file can keep the
-whole history.
+warning. An asset that is held and has no price at all is an error. The file may hold several
+dates per asset. `aquifer fetch` keeps only the latest one of each plan asset.
+
+### Fetching prices (`aquifer fetch`)
+
+For each asset of the plan, `aquifer fetch` downloads the latest price.
+
+**Sources tried:**
+- **fund:** the Financial Times, symbol `ISIN:EUR`, using the NAV of the last published date;
+- **ETF:** justETF by ISIN, in EUR. If that fails, the Financial Times: it finds the ISIN's
+  EUR listing, Xetra first. ETF prices are the latest trade, possibly from today's session.
+- `price_source` / `price_symbol` in the plan override this, e.g.:
+  - `price_source = "yahoo"`, `price_symbol = "EUNL.DE"`;
+  - `price_source = "ft"`, `price_symbol = "EUNL:AEX:EUR"`.
+
+**The new price replaces the stored one only if it passes these checks:**
+
+| Case | Result |
+|---|---|
+| Dated after today | refused (`failed`) |
+| Older than the stored price | the stored price stays (`kept`) |
+| Moves more than 15 % since the stored price (`--max-jump`) | the stored price stays (`kept`); check it, then rerun with `--accept-jumps` |
+| No source answers | the stored price stays (`failed`); every source's error is shown |
+
+**Writing the file:**
+- The file is rewritten only if something changed.
+- It is written to a temporary file first and then swapped in. The previous version is kept as
+  `prices.csv.bak`.
+- Rows of assets that are not in the plan are kept as they were.
+- `--dry-run` shows the result and writes nothing.
+
+None of these sites offers an official API. If one changes its pages, its assets fail loudly
+while the rest still update (KNOWN_ISSUES N10). The tool waits a second between assets.
 
 ## Recommendation (JSON)
 
@@ -168,5 +205,5 @@ reads.
 
 `estimate_sale(lots, amount, price, prior_base)` gives the FIFO gain and the extra savings tax
 of selling an amount. It uses the 2026 scale: 19 % up to 6,000 EUR, then 21, 23, 27 and 30 %
-at 50,000, 200,000 and 300,000. It is the input that tax-aware ETF sales (R19) will need. The
+at 50,000, 200,000 and 300,000. The drift alerts use it (R19, [`TAX.md`](TAX.md)). The
 approximations are listed in the module docstring. It is not tax advice.

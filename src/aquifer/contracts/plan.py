@@ -25,6 +25,8 @@ DEFAULT_FUND_GROUP: Final = "funds"
 _TARGET_SUM_TOL: Final = 1e-9
 
 AssetKind = Literal["fund", "etf"]
+#: Where prices are downloaded from (Phase 3, ``aquifer.sources``).
+PriceSourceName = Literal["ft", "justetf", "yahoo"]
 
 
 class AssetSpec(Contract):
@@ -44,6 +46,12 @@ class AssetSpec(Contract):
         band_multiplier: Multiplier (> 0) of the asset's band width; 1 keeps
             the cost-based band. 1.5–2 for a trend-following crisis shield halves
             its transfers at no measurable cost (``docs/SHIELD.md``).
+        price_source: Website to download the price from. ``None`` tries the
+            defaults: the Financial Times for a fund; justETF, then the Financial
+            Times, for an ETF.
+        price_symbol: The asset's code on that website, when the ISIN is not
+            enough: a ticker such as ``"EUNL.DE"`` for Yahoo (required there), or
+            an FT symbol such as ``"EUNL:GER:EUR"``.
     """
 
     isin: Isin
@@ -53,6 +61,8 @@ class AssetSpec(Contract):
     cost: float = Field(default=0.0, ge=0.0)
     transfer_group: Annotated[str, Field(min_length=1)] | None = None
     band_multiplier: float = Field(default=1.0, gt=0.0)
+    price_source: PriceSourceName | None = None
+    price_symbol: Annotated[str, Field(min_length=1)] | None = None
 
     @model_validator(mode="before")
     @classmethod
@@ -63,12 +73,18 @@ class AssetSpec(Contract):
         return data
 
     @model_validator(mode="after")
-    def _etf_has_no_group(self) -> AssetSpec:
+    def _kind_rules(self) -> AssetSpec:
         if self.kind == "etf" and self.transfer_group is not None:
             raise ValueError(
                 "an ETF cannot be in a transfer group: ETFs are excluded from tax-free "
                 "fund transfers (art. 94.1.a LIRPF)"
             )
+        if self.price_source == "yahoo" and self.price_symbol is None:
+            raise ValueError("price_source 'yahoo' needs a price_symbol (its ticker)")
+        if self.price_source == "justetf" and self.kind != "etf":
+            raise ValueError("justETF only has ETFs; use 'ft' for a fund")
+        if self.price_symbol is not None and self.price_source is None:
+            raise ValueError("price_symbol needs a price_source")
         return self
 
 

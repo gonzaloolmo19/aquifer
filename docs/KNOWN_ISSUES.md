@@ -557,6 +557,32 @@ ratio now means "no ceiling" explicitly.
 that has an old `pytest-asyncio`, the run stops before collecting any test. The project venv is
 not affected.
 
+### N10 — Price sources are unofficial and may break · Medium · Open (accepted)
+- **Where:** `aquifer.sources` (`ft`, `justetf`, `yahoo`).
+- **Problem:** None of these sites offers an official API. They are the pages and JSON
+  their own websites load, so they can change or start refusing automated clients without
+  notice. Yahoo already answered HTTP 429 to the first request on 2026-12-18.
+- **Mitigation:**
+  - Parsers fail loudly instead of guessing.
+  - An ETF falls back from justETF to the FT.
+  - A failed asset keeps its stored price, and `fetch` exits with code 1.
+  - Each source is one small module and can be replaced alone. Paid APIs, such as EODHD
+    or Twelve Data, are the alternative.
+- **Not done:** the same ETF is not compared across two sources, which would catch a wrong
+  listing. The 15 % jump check covers the gross cases.
+
+### N11 — ETF prices may be intraday; fund NAVs lag a day · Low · By design
+justETF and the FT give the latest trade of the session, which may still be open. A fund's
+NAV is published the next business day, so its quote is usually from the day before. The
+valuation date is the same for both, so a fund and an ETF can be priced at different moments.
+For monthly decisions with bands of several points, this is noise.
+
+### N12 — A real move above 15 % is held back after a long gap · Low · By design
+The jump check compares the new price with the stored one, however old that is. If prices are
+not fetched for months, a genuine move larger than 15 % is held back until it is confirmed
+with `--accept-jumps`. That is the intended trade-off: a wrong listing or a bad tick is more
+likely than a real move of that size.
+
 ### N9 — Money in transit is valued at its redemption amount · Low · By design
 While a fund transfer is pending (`transfer_out` without `transfer_in`), `aquifer.valuation`
 counts the redeemed EUR in the destination fund. The destination's price moves during those

@@ -15,7 +15,7 @@ ETFs. It may be published for others and as a portfolio piece.
 |---|---|---|
 | 1. Mathematical engine | Deterministic core with no I/O: waterfilling, bands, joint rebalancing, invariants | Closed for now (2026-12-18); deferred items in [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) |
 | 2. Schemas and data contracts | What a portfolio, a holding, a price and a plan look like, and how they are validated | Built (2026-12-18): [`DATA.md`](DATA.md) |
-| 3. Data acquisition | Prices and NAVs, kept strictly apart from the calculation | Not started |
+| 3. Data acquisition | Prices and NAVs, kept strictly apart from the calculation | Built (2026-12-18): `aquifer fetch`, [`DATA.md`](DATA.md#fetching-prices-aquifer-fetch) |
 | 4. Orchestration | A scheduler and a Telegram bot that notifies | Not started |
 
 ## Design decisions
@@ -51,6 +51,14 @@ ETFs. It may be published for others and as a portfolio piece.
     - The engine judges a squeezed fund group by its scaled targets (R24).
     - A per-asset band multiplier is available.
     - The trend gate is a possible later option.
+14. Phase 3 prices (2026-12-18):
+    - The Financial Times serves funds by ISIN, and justETF serves ETFs, with FT as the
+      fallback. Yahoo is used only on request, since it often refuses automated clients.
+    - None of these is an official API; each source can be replaced alone.
+    - Only the latest price per asset is kept, because taxes use the ledger's purchase
+      costs.
+    - A new price replaces the stored one only after the checks pass. The file is rewritten
+      atomically, with a `.bak` copy.
 
 ## The original Phase 1 specification
 

@@ -4,6 +4,8 @@
 * Operations log and prices: CSV with a header row (:func:`load_ledger`,
   :func:`load_prices`). Blank lines and lines starting with ``#`` are skipped,
   so the files can carry comments. Empty cells mean "not given".
+* Prices are rewritten safely by :func:`save_prices` (temporary file, backup,
+  atomic replace).
 * Recommendation: JSON (:func:`save_recommendation`).
 * JSON Schemas of every contract (:func:`export_schemas`).
 
@@ -16,6 +18,8 @@ from __future__ import annotations
 import csv
 import hashlib
 import json
+import os
+import shutil
 import tomllib
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
@@ -41,6 +45,7 @@ __all__ = [
     "load_plan",
     "load_prices",
     "load_recommendation",
+    "save_prices",
     "save_recommendation",
 ]
 
@@ -159,6 +164,29 @@ def load_prices(path: Path) -> tuple[PriceQuote, ...]:
     """Read and validate a prices file (CSV)."""
     quotes, _ = _load_csv(path, PriceQuote, PRICE_COLUMNS, _PRICE_REQUIRED)
     return tuple(quotes)
+
+
+def save_prices(quotes: Iterable[PriceQuote], path: Path) -> Path | None:
+    """Write a prices file safely; return the backup of the previous one, if any.
+
+    The new content goes to a temporary file next to ``path`` first. Only when it
+    is complete is the old file copied to ``<name>.bak`` and replaced, so a failure
+    at any point leaves the old file intact.
+    """
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh, lineterminator="\n")
+        writer.writerow(PRICE_COLUMNS)
+        for q in quotes:
+            writer.writerow([q.date.isoformat(), q.isin, repr(q.price), q.currency, q.source])
+        fh.flush()
+        os.fsync(fh.fileno())
+    backup: Path | None = None
+    if path.exists():
+        backup = path.with_name(path.name + ".bak")
+        shutil.copy2(path, backup)
+    os.replace(tmp, path)
+    return backup
 
 
 def save_recommendation(rec: Recommendation, path: Path) -> None:
