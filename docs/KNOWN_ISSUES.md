@@ -328,6 +328,12 @@ and `breached_low`. Show the diluted weight, or both. See also M5.
 With no cost there is no band, so any deviation triggers a transfer, even one of 0.01. In one
 simulated 120-month path (three funds, monthly inflow) the default gave 164 transfers, against 9
 with `cost = 0.001`. Make the cost mandatory, or warn when it is 0. See also M6.
+Funds without commissions make this the natural input, not a mistake. Checked on 2026-12-17 with
+three funds and an ETF, all at cost 0: every asset was flagged as breached, and three were flagged
+`unresolved` after a normal contribution. The real cost of a transfer is the days out of the
+market, which belongs in `RebalanceConfig.transfer_cost`, and buying an ETF costs at least half
+its spread. The check should therefore look at the **effective** cost: refuse a band that
+collapses, unless the user asks for that explicitly.
 
 ### M12 — `Asset` accepts numeric strings and fails later · Low · Open
 `Asset("X", 1.0, "5000")` passes validation because the value is checked as `float(value)` but
