@@ -132,6 +132,8 @@ def test_ft_picks_a_eur_listing_xetra_first() -> None:
     assert ft.pick_listing([("A:XXX:EUR", "ETFs")]) == "A:XXX:EUR"
     with pytest.raises(SourceError, match="no EUR listing"):
         ft.pick_listing([("IWDA:LSE:USD", "ETFs")])
+    with pytest.raises(SourceError, match="does not know this ISIN"):
+        ft.pick_listing([])
     with pytest.raises(SourceError, match="unreadable search"):
         ft.parse_search("{}")
 
@@ -156,11 +158,48 @@ def test_ft_refuses_another_currency_and_honours_the_symbol() -> None:
 
 
 def test_justetf_quote() -> None:
-    assert justetf.parse_quote(JUSTETF) == (dt.date(2026, 12, 18), 130.12)
+    assert justetf.parse_quote(JUSTETF) == (dt.date(2026, 12, 18), 130.12, "")
     web = FakeWeb({"etfs/ZZ0000000040/quote": JUSTETF})
     assert justetf.latest(spec(ETF, "etf"), web).source == "justetf"
     with pytest.raises(SourceError, match="justETF"):
         justetf.parse_quote('{"latestQuote": {}}')
+    with pytest.raises(SourceError, match="unreadable answer"):
+        justetf.parse_quote("<html>")
+
+
+def test_justetf_records_the_venue_and_explains_an_unknown_isin() -> None:
+    venue = json.dumps({**json.loads(JUSTETF), "quoteTradingVenue": "XETRA"})
+    assert justetf.latest(spec(ETF, "etf"), FakeWeb({"quote": venue})).source == "justetf:XETRA"
+    empty = json.dumps({"latestQuote": None, "latestQuoteDate": None})
+    with pytest.raises(SourceError, match="no quote for this ISIN"):
+        justetf.latest(spec(ETF, "etf"), FakeWeb({"quote": empty}))
+
+
+def search(*rows: tuple[str, str]) -> str:
+    return json.dumps({"data": {"security": [
+        {"symbol": s, "assetClass": c} for s, c in rows]}})
+
+
+@pytest.mark.parametrize(("listings", "hint"), [
+    ((("ZZ0000000016:USD", "Funds"),), "only has ZZ0000000016:USD: use the EUR share class"),
+    ((("ABC:GER:EUR", "ETFs"),), 'lists it as an ETF: set kind = "etf"'),
+    ((), "does not know this ISIN"),
+])
+def test_ft_explains_why_a_fund_has_no_eur_price(listings: tuple[tuple[str, str], ...],
+                                                 hint: str) -> None:
+    web = FakeWeb({"historical": "<html>no table</html>", "searchsecurities": search(*listings)})
+    with pytest.raises(SourceError, match="no price for ZZ0000000016:EUR") as err:
+        ft.latest(spec(), web)
+    assert hint in str(err.value)
+
+
+def test_ft_diagnosis_survives_a_failed_search_and_a_given_symbol_is_not_diagnosed() -> None:
+    web = FakeWeb({"historical": "<html>no table</html>"})
+    with pytest.raises(SourceError, match="search did not answer"):
+        ft.latest(spec(), web)
+    with pytest.raises(SourceError, match="no price table"):
+        ft.latest(spec(price_source="ft", price_symbol="X:EUR"), web)
+    assert not any("search" in url for url in web.urls[2:])
 
 
 def test_yahoo_chart() -> None:

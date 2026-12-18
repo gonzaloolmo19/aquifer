@@ -168,6 +168,19 @@ For each asset of the plan, `aquifer fetch` downloads the latest price.
 | Moves more than 15 % since the stored price (`--max-jump`) | the stored price stays (`kept`); check it, then rerun with `--accept-jumps` |
 | No source answers | the stored price stays (`failed`); every source's error is shown |
 
+**When a fund has no EUR price on the FT, the error explains the cause.** It may be that only
+another share class exists (e.g. `ISIN:USD`), that the ISIN is an ETF (`kind = "etf"`), or
+that the FT does not know the ISIN. The `source` column records where each price came from:
+- `ft:IE00B03HCZ61:EUR` or `ft:EUNL:GER:EUR`;
+- `justetf:XETRA`;
+- `justetf:NAV`, when justETF falls back to the net asset value.
+
+**Checked live on 2026-12-18:**
+- 10 index funds: Vanguard, Amundi, iShares, Fidelity.
+- 4 Spanish or Luxembourg funds: Cobas, Bestinver, Indexa, Man Trend Alternative.
+- 16 UCITS ETFs: world, S&P 500, EM, small cap value, momentum, value, bonds, gold. justETF
+  and the FT agreed within 0.07 % on every ETF.
+
 **Writing the file:**
 - The file is rewritten only if something changed.
 - It is written to a temporary file first and then swapped in. The previous version is kept as

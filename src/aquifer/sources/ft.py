@@ -81,6 +81,8 @@ def pick_listing(listings: list[tuple[str, str]]) -> str:
     Raises:
         SourceError: No EUR listing.
     """
+    if not listings:
+        raise SourceError("FT: the FT does not know this ISIN")
     eur = [sym for sym, cls in listings if sym.endswith(":EUR") and cls in ("ETFs", "")]
     if not eur:
         raise SourceError("FT: no EUR listing of this ETF")
@@ -104,13 +106,37 @@ def latest(spec: AssetSpec, get: Getter) -> PriceQuote:
     elif spec.kind == "fund":
         symbol = f"{spec.isin}:EUR"
     else:
-        search = get(f"{BASE}/searchapi/searchsecurities?query={spec.isin}")
-        symbol = pick_listing(parse_search(search.decode("utf-8", "replace")))
+        symbol = pick_listing(_search(spec.isin, get))
     section = "funds" if spec.kind == "fund" else "etfs"
     url = f"{BASE}/{section}/tearsheet/historical?s={urllib.parse.quote(symbol, safe=':')}"
     page = get(url).decode("utf-8", "replace")
     currency = page_currency(page)
     if currency is not None and currency != "EUR":
         raise SourceError(f"FT: {symbol} is quoted in {currency}, not EUR")
-    date, price = parse_history(page)[0]
+    try:
+        date, price = parse_history(page)[0]
+    except SourceError:
+        if spec.price_symbol is not None:
+            raise
+        raise SourceError(f"FT: no price for {symbol}; {_diagnose(spec, get)}") from None
     return PriceQuote(isin=spec.isin, date=date, price=price, source=f"ft:{symbol}")
+
+
+def _search(isin: str, get: Getter) -> list[tuple[str, str]]:
+    body = get(f"{BASE}/searchapi/searchsecurities?query={isin}")
+    return parse_search(body.decode("utf-8", "replace"))
+
+
+def _diagnose(spec: AssetSpec, get: Getter) -> str:
+    """Why a fund has no EUR price, from what the FT search knows about its ISIN."""
+    try:
+        listings = [(sym, cls) for sym, cls in _search(spec.isin, get)
+                    if sym.startswith(spec.isin) or cls == "ETFs"]
+    except SourceError:
+        return "the FT search did not answer either"
+    if not listings:
+        return "the FT does not know this ISIN"
+    if any(cls == "ETFs" for _, cls in listings):
+        return 'the FT lists it as an ETF: set kind = "etf" in the plan'
+    others = ", ".join(sym for sym, _ in listings)
+    return f"the FT only has {others}: use the EUR share class of this fund"
