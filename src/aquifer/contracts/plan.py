@@ -41,6 +41,9 @@ class AssetSpec(Contract):
         transfer_group: Funds with the same group can transfer money between
             each other without tax (art. 94.1.a LIRPF). Defaults to
             ``"funds"``. ETFs are excluded from that regime and cannot have one.
+        band_multiplier: Multiplier (> 0) of the asset's band width; 1 keeps
+            the cost-based band. 1.5–2 for a trend-following crisis shield halves
+            its transfers at no measurable cost (``docs/SHIELD.md``).
     """
 
     isin: Isin
@@ -49,6 +52,7 @@ class AssetSpec(Contract):
     target_weight: float = Field(ge=0.0, le=1.0)
     cost: float = Field(default=0.0, ge=0.0)
     transfer_group: Annotated[str, Field(min_length=1)] | None = None
+    band_multiplier: float = Field(default=1.0, gt=0.0)
 
     @model_validator(mode="before")
     @classmethod
@@ -81,6 +85,8 @@ class Policy(Contract):
         buffer_ratio: Optional manual κ = u/U; ``None`` derives it from the costs.
         max_price_age_days: A price older than this, at the valuation date,
             raises a warning.
+        group_targets: ``"scaled"`` (default) or ``"absolute"``; see
+            ``RebalanceConfig.group_targets`` and KNOWN_ISSUES R24.
     """
 
     allow_sales: bool = True
@@ -89,6 +95,7 @@ class Policy(Contract):
     transfer_cost: float = Field(default=0.0, ge=0.0)
     buffer_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
     max_price_age_days: int = Field(default=7, ge=0)
+    group_targets: Literal["scaled", "absolute"] = "scaled"
 
     def to_config(self) -> RebalanceConfig:
         """The engine configuration for this policy."""
@@ -98,6 +105,7 @@ class Policy(Contract):
             fixed_cost=self.fixed_cost,
             transfer_cost=self.transfer_cost,
             buffer_ratio=self.buffer_ratio,
+            group_targets=self.group_targets,
         )
 
 
@@ -171,6 +179,7 @@ class Plan(Contract):
                     spec.cost,
                     spec.transfer_group,
                     spec.name,
+                    spec.band_multiplier,
                 )
                 for spec in self.assets
             )

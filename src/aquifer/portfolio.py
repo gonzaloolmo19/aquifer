@@ -107,6 +107,8 @@ class Asset:
             market during a transfer go in ``RebalanceConfig.transfer_cost``.
         transfer_group: Label of its closed transfer group; ``None`` = locked.
         name: Optional human-readable name.
+        band_multiplier: Multiplier (> 0) of the asset's band width; 1 keeps the
+            cost-based band. See ``docs/SHIELD.md`` for when a wider band helps.
 
     Numeric fields accept anything ``float()`` accepts, such as strings read from
     a CSV, and are stored as ``float``.
@@ -118,6 +120,7 @@ class Asset:
     cost: float = 0.0
     transfer_group: str | None = DEFAULT_GROUP
     name: str = ""
+    band_multiplier: float = 1.0
 
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or not self.id:
@@ -129,6 +132,10 @@ class Asset:
         object.__setattr__(self, "target_weight", weight)
         object.__setattr__(self, "value", _finite_non_negative(self.value, "value"))
         object.__setattr__(self, "cost", _finite_non_negative(self.cost, "cost"))
+        multiplier = _finite_non_negative(self.band_multiplier, "band_multiplier")
+        if multiplier <= 0.0:
+            raise ValueError("band_multiplier must be > 0")
+        object.__setattr__(self, "band_multiplier", multiplier)
         if self.transfer_group is not None and (
             not isinstance(self.transfer_group, str) or not self.transfer_group
         ):
@@ -314,6 +321,10 @@ class Portfolio:
         return np.array([a.cost for a in self.assets], dtype=np.float64)
 
     @property
+    def band_multipliers(self) -> FloatArray:
+        return np.array([a.band_multiplier for a in self.assets], dtype=np.float64)
+
+    @property
     def group_ids(self) -> IntArray:
         """Engine labels: groups numbered by first appearance, locked = ``-1``."""
         labels: dict[str, int] = {}
@@ -375,7 +386,13 @@ class Portfolio:
         c = _finite_non_negative(cash_inflow, "cash_inflow")
         try:
             plan = plan_rebalance(
-                self.targets, self.values, c, self.costs, config, group_ids=self.group_ids
+                self.targets,
+                self.values,
+                c,
+                self.costs,
+                config,
+                group_ids=self.group_ids,
+                band_scale=self.band_multipliers,
             )
         except CollapsedBandError as err:
             labels = tuple(self.ids[i] for i in err.indices)

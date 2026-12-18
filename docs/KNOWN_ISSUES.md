@@ -331,8 +331,15 @@ in place.
 
   Measure them by simulation before building either. A trend gate can lose in V-shaped
   recoveries such as 2020.
+- **Measured (2026-12-18, `docs/SHIELD.md`):**
+  - No rule beats the engine robustly.
+  - A wider shield band (`band_multiplier` 1.5–2, now available per asset) halves the
+    transfers at no measurable cost.
+  - A trend gate lowers the maximum drawdown by 0.6–1.1 points, at 4–6 bp a year unless the
+    trend fund is strong. It stays a possible option once prices have a history.
+  - Covariance-aware transfers add nothing.
 
-### R24 — Transfer ping-pong when locked assets squeeze a fund group · High · Open
+### R24 — Transfer ping-pong when locked assets squeeze a fund group · High · **Fixed**
 - **Where:** `minimal_internal_transfer`, closed groups with `fixed_cost > 0` (κ < 1).
 - **Problem:** A locked ETF above its band cannot be sold, so the fund group holds less than
   its targets add up to. Its members' inner buffers then cannot all fit. When one fund
@@ -361,6 +368,18 @@ in place.
 - **Cost of the fix:** the guarantee "L0 is minimal against the absolute outer bands" no longer
   holds inside a squeezed group. A fund can stay just outside its absolute band when no
   transfer can mend the group's shortfall without moving the other fund away from its target.
+- **Resolution (2026-12-18):** `RebalanceConfig.group_targets`, which defaults to `"scaled"`.
+  - The joint step still decides each component's total, so cash keeps its priorities.
+  - Each closed group with two or more members is then re-decided as a single pool, against
+    its targets scaled to the money it holds, with the same band half-widths.
+  - `"absolute"` keeps the former behaviour and its guarantees. `tests/test_groups.py`
+    checks those guarantees in that mode.
+  - Historical path: 23 transfers and 0 reversals, against 136 and 53; CAGR 9.80 % against
+    9.73 %.
+  - Tests: `tests/test_scaled_groups.py`. They cover the 2005 reversal case, unchanged
+    component totals, no order when planning again without market moves, and the single
+    pool being unchanged.
+  - Documented in the `rebalance.py` module, *Scaled group targets*.
 
 ---
 

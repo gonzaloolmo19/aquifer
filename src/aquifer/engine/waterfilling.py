@@ -471,12 +471,22 @@ def solve_grouped_waterfilling(
     if not math.isfinite(b) or b < 0.0:
         raise ValueError("budget must be finite and >= 0")
     g, m = _group_index(group_ids, n)
-    lower = np.zeros(m) if group_lower is None else np.asarray(group_lower, dtype=np.float64)
-    upper = np.full(m, np.inf) if group_upper is None else np.asarray(group_upper, dtype=np.float64)
+    lower = (
+        np.zeros(m)
+        if group_lower is None
+        else np.asarray(group_lower, dtype=np.float64)
+    )
+    upper = (
+        np.full(m, np.inf)
+        if group_upper is None
+        else np.asarray(group_upper, dtype=np.float64)
+    )
     if lower.shape != (m,) or upper.shape != (m,):
         raise ValueError(f"group bounds must have shape ({m},)")
     if not np.all(np.isfinite(lower)) or np.any(lower < 0.0) or np.any(np.isnan(upper)):
-        raise ValueError("group_lower must be finite and >= 0; group_upper must not be NaN")
+        raise ValueError(
+            "group_lower must be finite and >= 0; group_upper must not be NaN"
+        )
     if np.any(upper < lower):
         raise ValueError("group_upper must be >= group_lower")
 
@@ -487,7 +497,9 @@ def solve_grouped_waterfilling(
     if np.any(lower > capacity + tol):
         raise ValueError("infeasible: a group's lower bound exceeds its capacity")
     if math.fsum(lower) > b + tol or b > math.fsum(hi) + tol:
-        raise ValueError("infeasible: budget outside [sum(lower), sum(min(upper, capacity))]")
+        raise ValueError(
+            "infeasible: budget outside [sum(lower), sum(min(upper, capacity))]"
+        )
 
     def total(nu: float) -> float:
         a = np.clip(d + nu, 0.0, cap)
@@ -507,7 +519,12 @@ def solve_grouped_waterfilling(
     if k == 0:
         nu = float(bps[0])
     elif k < bps.size:
-        x0, x1, f0, f1 = float(bps[k - 1]), float(bps[k]), float(values[k - 1]), float(values[k])
+        x0, x1, f0, f1 = (
+            float(bps[k - 1]),
+            float(bps[k]),
+            float(values[k - 1]),
+            float(values[k]),
+        )
         nu = x0 + (b - f0) * (x1 - x0) / (f1 - f0) if f1 > f0 else x1
     else:  # beyond the last breakpoint: only infinite caps keep F rising
         x0, f0 = float(bps[-1]), float(values[-1])
@@ -520,7 +537,9 @@ def solve_grouped_waterfilling(
     fixed_total = 0.0
     for k, idx in enumerate(members):
         tau = math.fsum(a[idx])
-        scale = CAPACITY_TOL * max(1.0, abs(lower[k]), abs(hi[k]) if math.isfinite(hi[k]) else 1.0)
+        scale = CAPACITY_TOL * max(
+            1.0, abs(lower[k]), abs(hi[k]) if math.isfinite(hi[k]) else 1.0
+        )
         target = None
         if tau < lower[k] - scale:
             target = float(lower[k])

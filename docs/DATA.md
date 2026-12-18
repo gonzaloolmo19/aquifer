@@ -47,6 +47,7 @@ transfer_cost = 0.0008   # EUR lost per EUR moved between funds (days out of the
 fixed_cost = 2.0         # EUR per rebalancing event
 allow_sales = true       # allow fund transfers when the contribution is not enough
 # tracking_aversion = 1.5, buffer_ratio = (unset), max_price_age_days = 7
+# group_targets = "scaled"   # or "absolute" (KNOWN_ISSUES R24)
 
 [contribution]           # optional
 amount = 500.0           # default new cash for `recommend`
@@ -59,6 +60,7 @@ kind = "fund"            # "fund" or "etf"
 target_weight = 0.50     # the weights of all assets sum to 1
 # cost = 0.0             # commission plus half the spread
 # transfer_group = "funds"
+# band_multiplier = 1.0  # e.g. 2.0 for a trend-following crisis shield (SHIELD.md)
 ```
 
 - A **fund** goes in the transfer group `"funds"` unless it names another. Funds of the same
@@ -66,6 +68,9 @@ target_weight = 0.50     # the weights of all assets sum to 1
   pension plans, which transfer only among themselves.
 - An **ETF** cannot have a transfer group, because the tax-free regime excludes it. For now
   the engine only buys ETFs; tax-aware ETF sales are KNOWN_ISSUES R19.
+- `band_multiplier` widens or narrows an asset's band. It is a policy choice, not a cost.
+  For a trend-following shield, 1.5–2 halves the transfers at no measurable cost
+  ([`SHIELD.md`](SHIELD.md)).
 - An asset with a target weight between 0 and 1 needs a nonzero **effective** cost. That is
   its own cost, plus the other side of the trade in its group, plus `transfer_cost`. If there
   is no `fixed_cost` either, the run is refused with `CollapsedBandError`. How to estimate

@@ -43,6 +43,12 @@ ETFs. It may be published for others and as a portfolio piece.
     - validation uses pydantic, outside the engine;
     - holdings are derived from an append-only operations log, never typed in;
     - only EUR for now (M14).
+13. A trend-following fund (AHL) is the crisis shield, transferable with the world fund
+    (2026-12-18).
+    - Rules are measured before they are built ([`SHIELD.md`](SHIELD.md)).
+    - The engine judges a squeezed fund group by its scaled targets (R24).
+    - A per-asset band multiplier is available.
+    - The trend gate is a possible later option.
 
 ## The original Phase 1 specification
 

@@ -139,6 +139,31 @@ L0 is exact in every case, L1 in A and B1 (and in every case when
 and B1 reduce to the single-pool algorithm. With every asset locked, the result
 is the ``allow_sales=False`` path.
 
+Scaled group targets
+--------------------
+The guarantees above are stated against the plain targets :math:`w^*`. Inside a
+closed group that cannot reach its target total, because a locked asset sits above
+its band or the cash went elsewhere, those targets no longer fit together. The joint
+step then lifts a breached fund to its inner buffer by selling another down to the
+edge of its band. A month of drift later the second fund breaches, and the transfer
+reverses (KNOWN_ISSUES R24).
+
+With ``group_targets="scaled"`` (the default), the joint step still decides how much
+each component (each group and each locked asset) ends up with. That keeps the cash
+priorities of cases A, B1 and B2. Then the composition of every closed group with two
+or more members is re-decided as a single pool:
+
+* the group's total :math:`X_G` after the joint step is kept;
+* member targets become :math:`w_i^* X_G / w_G^*`, i.e. the same split, scaled to
+  what the group holds;
+* the band half-widths :math:`U_i` and the ratios :math:`\kappa_i` are kept.
+
+Inside each group, the single-pool guarantees hold against the scaled targets. The
+price is that L0 against the **absolute** bands is no longer minimal there: a fund may
+stay just outside its absolute band, and is reported ``unresolved``, when the only cure
+would push the other members away from their share. ``group_targets="absolute"`` keeps
+the joint step alone. With a single pool the two modes are identical.
+
 Limitations
 -----------
 * Per-asset boxes are exact only for uncorrelated assets (Liu 2004). With
@@ -152,7 +177,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -192,6 +217,9 @@ LOCKED: Final[int] = -1
 
 #: Absolute slack (weight units) when classifying a group as overflowing.
 _GROUP_TOL: Final[float] = 1e-14
+
+#: How the composition of a closed transfer group is judged (see :func:`minimal_internal_transfer`).
+GroupTargets = Literal["scaled", "absolute"]
 
 
 class CollapsedBandError(ValueError):
@@ -254,6 +282,11 @@ class RebalanceConfig:
             :class:`CollapsedBandError` when an asset with :math:`0 < w^* < 1`
             would get a zero-width band. Set it to ``True`` to accept that every
             deviation is traded.
+        group_targets: ``"scaled"`` (default) judges the transfers inside a closed
+            group against its targets scaled to the money the group holds;
+            ``"absolute"`` against the plain targets, which can make transfers
+            alternate direction month after month (KNOWN_ISSUES R24). See
+            :func:`minimal_internal_transfer`.
     """
 
     allow_sales: bool = True
@@ -265,6 +298,7 @@ class RebalanceConfig:
     clip_max_ratio: float = math.inf
     breach_tol: float = 1e-12
     allow_zero_bands: bool = False
+    group_targets: GroupTargets = "scaled"
 
     def __post_init__(self) -> None:
         if self.buffer_ratio is not None and not 0.0 <= self.buffer_ratio <= 1.0:
@@ -282,6 +316,8 @@ class RebalanceConfig:
             raise ValueError("requires 0 <= clip_min_ratio <= clip_max_ratio")
         if not (math.isfinite(self.breach_tol) and self.breach_tol >= 0.0):
             raise ValueError("breach_tol must be finite and >= 0")
+        if self.group_targets not in ("scaled", "absolute"):
+            raise ValueError("group_targets must be 'scaled' or 'absolute'")
 
 
 @dataclass(frozen=True, slots=True)
@@ -370,6 +406,7 @@ def compute_bands(
     config: RebalanceConfig | None = None,
     portfolio_value: float | None = None,
     group_ids: ArrayLike | None = None,
+    band_scale: ArrayLike | None = None,
 ) -> Bands:
     r"""Outer bands :math:`w^* \pm U` and inner buffers :math:`w^* \pm u` for every asset.
 
@@ -383,6 +420,9 @@ def compute_bands(
        A band that collapses (zero effective cost, no fixed cost, :math:`0 < w^* < 1`)
        raises :class:`CollapsedBandError` unless ``allow_zero_bands`` is set.
     3. A manual ``buffer_ratio`` replaces :math:`u_i` by :math:`\kappa U_i`.
+       An optional per-asset ``band_scale`` multiplies :math:`U_i`, keeping
+       :math:`\kappa`. It has no basis in the cost model; it is a policy choice,
+       e.g. a wider band for a trend-following crisis shield (``docs/SHIELD.md``).
     4. The optional clip rescales :math:`U_i`, keeping :math:`\kappa`. The bands
        are then projected onto :math:`[0, 1]`, with the inner buffer kept inside
        the outer band.
@@ -394,6 +434,7 @@ def compute_bands(
         portfolio_value: Total value :math:`V`; required when ``fixed_cost > 0``.
         group_ids: Integer transfer-group label per asset, with ``-1`` meaning
             locked. ``None`` puts every asset in one group.
+        band_scale: Optional multiplier (> 0) of each asset's outer half-width.
 
     Raises:
         CollapsedBandError: A band collapses and ``allow_zero_bands`` is off.
@@ -428,6 +469,11 @@ def compute_bands(
     kappa = np.where(outer > 0.0, inner / safe_outer, 1.0)
     if cfg.buffer_ratio is not None:
         kappa = np.full(w.shape, cfg.buffer_ratio)
+    if band_scale is not None:
+        scale = _as_vector(band_scale, "band_scale")
+        if scale.shape != w.shape or not np.all(scale > 0.0):
+            raise ValueError("band_scale must be > 0 with the same shape as the weights")
+        outer = outer * scale
 
     # inf·0 would be NaN for zero-target assets: an infinite ratio means "no ceiling".
     ceiling = np.full(w.shape, np.inf) if math.isinf(cfg.clip_max_ratio) else cfg.clip_max_ratio * w
@@ -578,54 +624,19 @@ def _fund_hard_groups(
     return cut, add
 
 
-def minimal_internal_transfer(
-    current_weights: ArrayLike,
-    weights_target: ArrayLike,
+def _joint_weights(
+    p: FloatArray,
+    w_star: FloatArray,
     bands: Bands,
-    cash_fraction: float = 0.0,
-    allow_sales: bool = True,
-    breach_tol: float = 1e-12,
-    group_ids: ArrayLike | None = None,
-) -> TransferSolution:
-    r"""Joint minimum-transit trade within closed transfer groups.
+    c: float,
+    allow_sales: bool,
+    breach_tol: float,
+    gid: IntArray,
+) -> tuple[FloatArray, float, float]:
+    """The joint step of :func:`minimal_internal_transfer` (inputs already validated).
 
-    The cash goes first to breaches that no transfer can repair. Transfers stay
-    inside each group, and sales are made only for what the cash cannot cover.
-    See the module documentation, *Formulation* and *Closed transfer groups*,
-    for the cases and the optimality argument.
-
-    Args:
-        current_weights: Pre-trade weights :math:`p \ge 0` relative to
-            :math:`V = W_{tot} + C`, so :math:`\sum p = 1 - c`.
-        weights_target: Target weights :math:`w^*` (:math:`\sum w^* = 1`).
-        bands: Output of :func:`compute_bands` for ``weights_target``.
-        cash_fraction: :math:`c = C/V \in [0, 1]`, uninvested cash to deploy.
-        allow_sales: If ``False``, no asset is sold (every asset behaves as locked).
-        breach_tol: Tolerance for breach detection.
-        group_ids: Integer transfer-group label per asset, with ``-1`` meaning
-            locked. ``None`` puts every asset in a single group.
-
-    Returns:
-        :class:`TransferSolution`.
-
-    Complexity:
-        :math:`O(n \log n)` with one group; :math:`O(n^2)` in the grouped
-        waterfilling otherwise.
+    Returns the weights and the forced sells and buys implied by the boxes.
     """
-    p = _as_vector(current_weights, "current_weights")
-    w_star = _as_vector(weights_target, "weights_target")
-    if p.shape != w_star.shape:
-        raise ValueError("current_weights and weights_target differ in shape")
-    if np.any(p < 0.0) or np.any(w_star < 0.0):
-        raise ValueError("weights must be non-negative")
-    c = float(cash_fraction)
-    if not 0.0 <= c <= 1.0:
-        raise ValueError("cash_fraction must be in [0, 1]")
-    _require_sum(w_star, 1.0, "weights_target")
-    _require_sum(p, 1.0 - c, "current_weights")
-    _check_band_shapes(bands, w_star.shape)
-    gid = _normalize_group_ids(group_ids, p.size)
-
     high = p > bands.upper + breach_tol
     low = p < bands.lower - breach_tol
     breached = high | low
@@ -738,14 +749,136 @@ def minimal_internal_transfer(
             x -= cut
             x[in_hard & buyer] = (p + add)[in_hard & buyer]
 
+    return x, math.fsum(forced_sell), math.fsum(forced_buy)
+
+
+def _rescale_groups(
+    p: FloatArray,
+    x: FloatArray,
+    w_star: FloatArray,
+    bands: Bands,
+    breach_tol: float,
+    gid: IntArray,
+) -> FloatArray:
+    r"""Re-decide each closed group's composition against its scaled targets (R24).
+
+    For a group :math:`G` with total :math:`X_G` after the joint step, this solves the
+    single-pool problem in shares of :math:`X_G`. The current weights are
+    :math:`p_i / X_G`, the cash is :math:`(X_G - p_G) / X_G`, the targets are
+    :math:`w_i^* / w_G^*`, and the bands have half-widths :math:`U_i / X_G` with the
+    same :math:`\kappa_i`. Totals of every component are unchanged.
+    """
+    comp, m = _components(gid)
+    if m <= 1:
+        return x  # a single pool: the joint step is already this problem
+    out = x.copy()
+    for label in np.unique(gid[gid != LOCKED]).tolist():
+        members = gid == label
+        if int(members.sum()) < 2:
+            continue
+        total = math.fsum(x[members])
+        target = math.fsum(w_star[members])
+        if total <= 0.0 or target <= 0.0:
+            continue
+        q = p[members] / total
+        cash = min(max(1.0 - math.fsum(q), 0.0), 1.0)
+        q = q * (1.0 - cash) / math.fsum(q) if math.fsum(q) > 0.0 else q
+        t = w_star[members] / target
+        delta = bands.delta[members] / total
+        kappa = bands.kappa[members]
+        lower = np.maximum(0.0, t - delta)
+        upper = np.minimum(1.0, t + delta)
+        sub = Bands(
+            lower,
+            upper,
+            np.clip(t - kappa * delta, lower, upper),
+            np.clip(t + kappa * delta, lower, upper),
+            delta,
+            kappa,
+        )
+        shares, _, _ = _joint_weights(
+            q, t, sub, cash, True, breach_tol, np.zeros(int(members.sum()), dtype=np.int64)
+        )
+        out[members] = shares * total
+    return out
+
+
+def minimal_internal_transfer(
+    current_weights: ArrayLike,
+    weights_target: ArrayLike,
+    bands: Bands,
+    cash_fraction: float = 0.0,
+    allow_sales: bool = True,
+    breach_tol: float = 1e-12,
+    group_ids: ArrayLike | None = None,
+    group_targets: GroupTargets = "scaled",
+) -> TransferSolution:
+    r"""Joint minimum-transit trade within closed transfer groups.
+
+    The cash goes first to breaches that no transfer can repair. Transfers stay
+    inside each group, and sales are made only for what the cash cannot cover.
+    See the module documentation, *Formulation* and *Closed transfer groups*,
+    for the cases and the optimality argument.
+
+    With ``group_targets="scaled"`` (default) and more than one component, a second
+    step re-decides the composition of every closed group with two or more members.
+    The group keeps the total the joint step gave it, and its members are judged
+    against :math:`w_i^* \cdot X_G / w_G^*`, their targets scaled to that total,
+    with the same band half-widths. Transfers cannot change a group's total, so
+    judging members against unscaled targets that no longer fit makes transfers
+    alternate direction (KNOWN_ISSUES R24). See *Scaled group targets* in the
+    module documentation.
+
+    Args:
+        current_weights: Pre-trade weights :math:`p \ge 0` relative to
+            :math:`V = W_{tot} + C`, so :math:`\sum p = 1 - c`.
+        weights_target: Target weights :math:`w^*` (:math:`\sum w^* = 1`).
+        bands: Output of :func:`compute_bands` for ``weights_target``.
+        cash_fraction: :math:`c = C/V \in [0, 1]`, uninvested cash to deploy.
+        allow_sales: If ``False``, no asset is sold (every asset behaves as locked).
+        breach_tol: Tolerance for breach detection.
+        group_ids: Integer transfer-group label per asset, with ``-1`` meaning
+            locked. ``None`` puts every asset in a single group.
+        group_targets: ``"scaled"`` or ``"absolute"`` (the joint step alone).
+
+    Returns:
+        :class:`TransferSolution`.
+
+    Complexity:
+        :math:`O(n \log n)` with one group; :math:`O(n^2)` in the grouped
+        waterfilling otherwise.
+    """
+    p = _as_vector(current_weights, "current_weights")
+    w_star = _as_vector(weights_target, "weights_target")
+    if p.shape != w_star.shape:
+        raise ValueError("current_weights and weights_target differ in shape")
+    if np.any(p < 0.0) or np.any(w_star < 0.0):
+        raise ValueError("weights must be non-negative")
+    c = float(cash_fraction)
+    if not 0.0 <= c <= 1.0:
+        raise ValueError("cash_fraction must be in [0, 1]")
+    _require_sum(w_star, 1.0, "weights_target")
+    _require_sum(p, 1.0 - c, "current_weights")
+    _check_band_shapes(bands, w_star.shape)
+    gid = _normalize_group_ids(group_ids, p.size)
+    if group_targets not in ("scaled", "absolute"):
+        raise ValueError("group_targets must be 'scaled' or 'absolute'")
+
+    x, forced_sell, forced_buy = _joint_weights(p, w_star, bands, c, allow_sales, breach_tol, gid)
+    if group_targets == "scaled" and allow_sales:
+        x = _rescale_groups(p, x, w_star, bands, breach_tol, gid)
+
+    high = p > bands.upper + breach_tol
+    low = p < bands.lower - breach_tol
+
     trades = x - p
     unresolved = (x > bands.upper + breach_tol) | (x < bands.lower - breach_tol)
     return TransferSolution(
         weights=x,
         trades=trades,
         transit_volume=math.fsum(np.maximum(-trades, 0.0)),
-        forced_sells=math.fsum(forced_sell),
-        forced_buys=math.fsum(forced_buy),
+        forced_sells=forced_sell,
+        forced_buys=forced_buy,
         cash_fraction=c,
         breached_high=high,
         breached_low=low,
@@ -761,6 +894,7 @@ def plan_rebalance(
     costs: ArrayLike,
     config: RebalanceConfig | None = None,
     group_ids: ArrayLike | None = None,
+    band_scale: ArrayLike | None = None,
 ) -> RebalancePlan:
     r"""Joint rebalancing decision: deploy the inflow and repair bands in one step.
 
@@ -773,6 +907,8 @@ def plan_rebalance(
         group_ids: Integer transfer-group label per asset, with ``-1`` meaning
             locked (never sold; only receives cash). ``None`` puts every asset in
             one group. Money never leaves a group.
+        band_scale: Optional per-asset multiplier of the band width (see
+            :func:`compute_bands`).
 
     Returns:
         :class:`RebalancePlan`. Invariants: ``sum(trades) == C`` and
@@ -793,7 +929,9 @@ def plan_rebalance(
     if total <= 0.0:
         raise ValueError("portfolio is empty and there is no inflow: weights are undefined")
     gid = _normalize_group_ids(group_ids, w.size)
-    bands = compute_bands(w, costs, cfg, portfolio_value=total, group_ids=gid)
+    bands = compute_bands(
+        w, costs, cfg, portfolio_value=total, group_ids=gid, band_scale=band_scale
+    )
     p = v / total
     sol = minimal_internal_transfer(
         p,
@@ -803,6 +941,7 @@ def plan_rebalance(
         allow_sales=cfg.allow_sales,
         breach_tol=cfg.breach_tol,
         group_ids=gid,
+        group_targets=cfg.group_targets,
     )
 
     # Scale the weight trades (exactly 0 for untouched assets, so no rounding noise

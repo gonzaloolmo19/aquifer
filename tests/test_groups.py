@@ -1,5 +1,10 @@
 r"""Closed transfer groups (e.g. Spanish fund traspasos) and locked assets (e.g. ETFs).
 
+These tests pin down the joint algorithm on its own, i.e. ``group_targets="absolute"``.
+Its L0/L1 guarantees are stated against the plain targets. The default ``"scaled"``
+mode re-decides each group's composition afterwards; ``tests/test_scaled_groups.py``
+covers it.
+
 * Regression: with no groups the new algorithm reproduces the former single-pool
   algorithm, kept below verbatim as an oracle, except where the former one left
   avoidable breaches.
@@ -37,6 +42,7 @@ GroupCase = tuple[FloatArray, FloatArray, float, FloatArray, RebalanceConfig, In
 
 SEEDS = list(range(50))
 MONEY_TOL = 1e-7
+ABSOLUTE = RebalanceConfig(group_targets="absolute")
 
 
 def reference_single_pool(
@@ -80,9 +86,11 @@ def random_case(seed: int, grouped: bool) -> GroupCase:
     v = scale * drifted / drifted.sum()
     c = 0.0 if seed % 2 == 0 else float(scale * rng.uniform(1e-3, 0.3))
     if seed % 3 == 0:
-        cfg = RebalanceConfig(fixed_cost=float(scale * 10.0 ** rng.uniform(-6.0, -3.0)))
+        cfg = RebalanceConfig(
+            fixed_cost=float(scale * 10.0 ** rng.uniform(-6.0, -3.0)), group_targets="absolute"
+        )
     else:
-        cfg = RebalanceConfig(buffer_ratio=float(rng.uniform(0.0, 1.0)))
+        cfg = RebalanceConfig(buffer_ratio=float(rng.uniform(0.0, 1.0)), group_targets="absolute")
     groups = rng.integers(-1, 3, n).astype(np.int64) if grouped else None
     return w, v, c, costs, cfg, groups
 
@@ -227,7 +235,10 @@ def test_grouped_transit_matches_specification(seed: int) -> None:
 def test_residual_violation_is_minimal(fixed_cost: float, allow_sales: bool) -> None:
     """No breach is left that a legal trade could have avoided (KNOWN_ISSUES R21)."""
     rng = np.random.default_rng(21)
-    cfg = RebalanceConfig(fixed_cost=fixed_cost, allow_sales=allow_sales, allow_zero_bands=True)
+    cfg = RebalanceConfig(
+        fixed_cost=fixed_cost, allow_sales=allow_sales, allow_zero_bands=True,
+        group_targets="absolute",
+    )
     for _ in range(1000):
         n = int(rng.integers(2, 8))
         w = rng.dirichlet(np.full(n, rng.choice([0.5, 2.0, 10.0])))
@@ -280,7 +291,7 @@ G5 = np.array([0, 0, 0, LOCKED, LOCKED])
 
 
 def plan5(values: list[float], cash: float = 0.0) -> RebalancePlan:
-    return plan_rebalance(W5, np.array(values, dtype=np.float64), cash, K5, group_ids=G5)
+    return plan_rebalance(W5, np.array(values, dtype=np.float64), cash, K5, ABSOLUTE, group_ids=G5)
 
 
 def test_overweight_fund_is_transferred_to_other_funds_only() -> None:
@@ -313,7 +324,7 @@ def test_overweight_etf_is_diluted_by_the_inflow() -> None:
 def test_cash_goes_first_to_breaches_no_transfer_can_repair() -> None:
     """ETF X (locked) needs more than the cash: all cash to X; fund A is fed by traspasos."""
     v = np.array([14.0, 22.0, 22.0, 15.0, 27.0])
-    plan = plan_rebalance(W5, v, 1.0, K5, group_ids=G5)
+    plan = plan_rebalance(W5, v, 1.0, K5, ABSOLUTE, group_ids=G5)
     assert plan.buys[3] == pytest.approx(1.0, abs=1e-12)  # every cent of cash to the ETF
     assert plan.sells[1] == pytest.approx(plan.sells[2], rel=1e-12) and plan.sells[1] > 0.0
     assert plan.buys[0] == pytest.approx(plan.sells[1] + plan.sells[2], rel=1e-12)
@@ -324,7 +335,7 @@ def test_cash_goes_first_to_breaches_no_transfer_can_repair() -> None:
 def test_overflowing_closed_group_keeps_the_excess() -> None:
     """Funds hold 70 % against a 60 % target: B and C fill up, A keeps what does not fit."""
     v = np.array([30.0, 21.0, 19.0, 15.0, 15.0])
-    plan = plan_rebalance(W5, v, 0.0, K5, group_ids=G5)
+    plan = plan_rebalance(W5, v, 0.0, K5, ABSOLUTE, group_ids=G5)
     up = plan.bands.upper
     np.testing.assert_allclose(plan.final_values[1:3] / 100.0, up[1:3], atol=1e-12)
     room = (up[1] - 0.21) + (up[2] - 0.19)
@@ -335,7 +346,7 @@ def test_overflowing_closed_group_keeps_the_excess() -> None:
 def test_cash_reaches_the_outer_band_before_the_inner_buffer() -> None:
     """430.3 + 106.6 of the 600 suffice for both low assets, so neither stays outside."""
     w, v = np.array([0.3, 0.3, 0.4]), np.array([9700.0, 4020.0, 6280.0])
-    cfg = RebalanceConfig(fixed_cost=5.0)
+    cfg = RebalanceConfig(fixed_cost=5.0, group_targets="absolute")
     plan = plan_rebalance(w, v, 600.0, np.full(3, 0.001), cfg, group_ids=[LOCKED, LOCKED, 0])
     lower = plan.bands.lower * 20_600.0
     np.testing.assert_array_equal(plan.unresolved, [True, False, False])
@@ -346,7 +357,7 @@ def test_cash_reaches_the_outer_band_before_the_inner_buffer() -> None:
 def test_overflowing_group_fills_its_funds_to_the_outer_band() -> None:
     """The low fund absorbs up to its outer band; only the true excess stays in the other."""
     w, v = np.array([0.4, 0.3, 0.3]), np.array([5800.0, 12_000.0, 2200.0])
-    cfg = RebalanceConfig(fixed_cost=5.0)
+    cfg = RebalanceConfig(fixed_cost=5.0, group_targets="absolute")
     plan = plan_rebalance(w, v, 200.0, np.full(3, 0.001), cfg, group_ids=[0, 0, LOCKED])
     top = plan.bands.upper * 20_200.0
     assert plan.final_values[0] == pytest.approx(top[0], rel=1e-12)
@@ -358,7 +369,7 @@ def test_two_groups_never_mix() -> None:
     """Funds {A, B} and pension plans {P1, P2}: each group only trades internally."""
     w = np.full(4, 0.25)
     plan = plan_rebalance(w, np.array([33.0, 17.0, 17.0, 33.0]), 0.0, np.full(4, 0.001),
-                          group_ids=np.array([0, 0, 1, 1]))
+                          ABSOLUTE, group_ids=np.array([0, 0, 1, 1]))
     assert plan.sells[0] == pytest.approx(plan.buys[1], rel=1e-12) and plan.sells[0] > 0.0
     assert plan.sells[3] == pytest.approx(plan.buys[2], rel=1e-12) and plan.sells[3] > 0.0
 
