@@ -175,11 +175,7 @@ that the FT does not know the ISIN. The `source` column records where each price
 - `justetf:XETRA`;
 - `justetf:NAV`, when justETF falls back to the net asset value.
 
-**Checked live on 2026-12-18:**
-- 10 index funds: Vanguard, Amundi, iShares, Fidelity.
-- 4 Spanish or Luxembourg funds: Cobas, Bestinver, Indexa, Man Trend Alternative.
-- 16 UCITS ETFs: world, S&P 500, EM, small cap value, momentum, value, bonds, gold. justETF
-  and the FT agreed within 0.07 % on every ETF.
+**Checked live on 2026-12-18:** 15 funds and 16 ETFs, plus the cases that must fail. The list is in [`PRICE_SOURCES.md`](PRICE_SOURCES.md); rerun it with `examples/live_check.toml`.
 
 **Writing the file:**
 - The file is rewritten only if something changed.

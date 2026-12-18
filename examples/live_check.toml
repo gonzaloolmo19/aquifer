@@ -1,0 +1,190 @@
+# Live check of the price sources (docs/PRICE_SOURCES.md).
+# Public products only, equal weights: this is not a portfolio, just a list to price.
+#   aquifer fetch --plan examples/live_check.toml --prices /tmp/live_prices.csv --dry-run
+schema_version = 1
+
+[[assets]]
+isin = "IE00B03HCZ61"
+name = "Vanguard Global Stock Index EUR Acc"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE0031786696"
+name = "Vanguard Emerging Markets Stock Index EUR Acc"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00B42W4L06"
+name = "Vanguard Global Small-Cap Index EUR Acc"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE0032126645"
+name = "Vanguard US 500 Stock Index EUR Acc"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE0008248803"
+name = "Vanguard Eurozone Stock Index EUR Acc"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00B18GC888"
+name = "Vanguard Global Bond Index EUR Hedged Acc"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "LU0996182563"
+name = "Amundi Index MSCI World AE-C"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "LU0996177134"
+name = "Amundi Index MSCI Emerging Markets AE-C"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BD0NCM55"
+name = "iShares Developed World Index (IE) D Acc EUR"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BYX5NX33"
+name = "Fidelity MSCI World Index P-Acc-EUR"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "LU1777195956"
+name = "Man Trend Alternative DNR H EUR"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "LU0851818400"
+name = "Man Trend Alternative DN H EUR"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "ES0119199000"
+name = "Cobas Internacional C FI"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "ES0114638036"
+name = "Bestinver Internacional FI"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "ES0148181003"
+name = "Indexa RV Mixta Internacional 75"
+kind = "fund"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00B4L5Y983"
+name = "iShares Core MSCI World"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BK5BQT80"
+name = "Vanguard FTSE All-World Acc"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00B3RBWM25"
+name = "Vanguard FTSE All-World Dist"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00B5BMR087"
+name = "iShares Core S&P 500"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00B3YLTY66"
+name = "SPDR MSCI ACWI IMI"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BJ0KDQ92"
+name = "Xtrackers MSCI World 1C"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "LU1681043599"
+name = "Amundi MSCI World (CW8)"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BKM4GZ66"
+name = "iShares Core MSCI EM IMI"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BSPLC413"
+name = "SPDR MSCI USA Small Cap Value Weighted"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BSPLC298"
+name = "SPDR MSCI Europe Small Cap Value Weighted"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BP3QZ825"
+name = "iShares Edge MSCI World Momentum"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BP3QZB59"
+name = "iShares Edge MSCI World Value"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BL25JP72"
+name = "Xtrackers MSCI World Momentum"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00BDBRDM35"
+name = "iShares Core Global Aggregate Bond EUR Hedged"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00B4WXJJ64"
+name = "iShares Core Euro Govt Bond"
+kind = "etf"
+target_weight = 0.032258064516
+
+[[assets]]
+isin = "IE00B579F325"
+name = "Invesco Physical Gold"
+kind = "etf"
+target_weight = 0.03225806452
