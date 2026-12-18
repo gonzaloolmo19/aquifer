@@ -171,6 +171,7 @@ from aquifer.engine.waterfilling import (
 
 __all__ = [
     "Bands",
+    "CollapsedBandError",
     "RebalanceConfig",
     "RebalancePlan",
     "TransferSolution",
@@ -193,6 +194,34 @@ LOCKED: Final[int] = -1
 _GROUP_TOL: Final[float] = 1e-14
 
 
+class CollapsedBandError(ValueError):
+    """Some assets would get a zero-width no-trade band.
+
+    This happens when an asset with :math:`0 < w^* < 1` has a zero effective
+    one-way cost (:func:`~aquifer.engine.leland.effective_costs`) and there is no
+    fixed cost. Any deviation, however small, then counts as a breach and
+    triggers a trade. This is almost always a missing input rather than a real
+    zero cost; see ``RebalanceConfig.allow_zero_bands``.
+
+    Attributes:
+        indices: Positions of the affected assets.
+        labels: Names of the affected assets, when the caller knows them.
+    """
+
+    def __init__(self, indices: tuple[int, ...], labels: tuple[str, ...] = ()) -> None:
+        self.indices = indices
+        self.labels = labels
+        which = f"assets {list(labels)}" if labels else f"assets at positions {list(indices)}"
+        super().__init__(
+            f"{which} have a zero effective trading cost, so "
+            "their no-trade band collapses and any deviation triggers a trade. Set the "
+            "asset's own cost (e.g. half the bid-ask spread of an ETF), "
+            "RebalanceConfig.transfer_cost (e.g. the expected return lost while a fund "
+            "transfer is out of the market) or RebalanceConfig.fixed_cost, or pass "
+            "allow_zero_bands=True to accept collapsed bands."
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class RebalanceConfig:
     r"""User-configurable rebalancing policy.
@@ -207,8 +236,11 @@ class RebalanceConfig:
             With :math:`F > 0` the inner target moves inside the band
             (:math:`\kappa < 1`) and the outer band widens. The effect depends on
             portfolio value.
-        transfer_cost: Extra one-way cost per unit moved between assets, e.g. the
-            opportunity cost of time out of the market during a transfer.
+        transfer_cost: Extra one-way cost per unit moved between assets of a
+            transfer group. A Spanish fund transfer charges no commission but
+            leaves the money out of the market for *d* business days; price it
+            as the expected return lost, :math:`\mu \cdot d / 252` (about
+            0.0005–0.001 for 3–5 days at 4–6 % a year). See KNOWN_ISSUES R22.
         buffer_ratio: Optional manual :math:`\kappa = u/U \in [0, 1]`. ``None``
             (default) derives it from the costs via
             :func:`~aquifer.engine.leland.impulse_band`.
@@ -218,6 +250,10 @@ class RebalanceConfig:
             default (∞).
         breach_tol: A weight counts as breached only if it exceeds the band by
             more than this amount (guards against rounding noise).
+        allow_zero_bands: If ``False`` (default), :func:`compute_bands` raises
+            :class:`CollapsedBandError` when an asset with :math:`0 < w^* < 1`
+            would get a zero-width band. Set it to ``True`` to accept that every
+            deviation is traded.
     """
 
     allow_sales: bool = True
@@ -228,6 +264,7 @@ class RebalanceConfig:
     clip_min_ratio: float = 0.0
     clip_max_ratio: float = math.inf
     breach_tol: float = 1e-12
+    allow_zero_bands: bool = False
 
     def __post_init__(self) -> None:
         if self.buffer_ratio is not None and not 0.0 <= self.buffer_ratio <= 1.0:
@@ -343,6 +380,8 @@ def compute_bands(
     2. :math:`(U_i, u_i)` come from :func:`~aquifer.engine.leland.impulse_band`
        with :math:`f = F / \text{portfolio\_value}`. With :math:`F = 0` this is
        the proportional Leland band with :math:`u = U`.
+       A band that collapses (zero effective cost, no fixed cost, :math:`0 < w^* < 1`)
+       raises :class:`CollapsedBandError` unless ``allow_zero_bands`` is set.
     3. A manual ``buffer_ratio`` replaces :math:`u_i` by :math:`\kappa U_i`.
     4. The optional clip rescales :math:`U_i`, keeping :math:`\kappa`. The bands
        are then projected onto :math:`[0, 1]`, with the inner buffer kept inside
@@ -355,6 +394,9 @@ def compute_bands(
         portfolio_value: Total value :math:`V`; required when ``fixed_cost > 0``.
         group_ids: Integer transfer-group label per asset, with ``-1`` meaning
             locked. ``None`` puts every asset in one group.
+
+    Raises:
+        CollapsedBandError: A band collapses and ``allow_zero_bands`` is off.
     """
     cfg = config if config is not None else RebalanceConfig()
     w = _as_vector(weights_target, "weights_target")
@@ -378,6 +420,10 @@ def compute_bands(
     ]
     outer = np.array([p[0] for p in pairs], dtype=np.float64)
     inner = np.array([p[1] for p in pairs], dtype=np.float64)
+    if not cfg.allow_zero_bands:
+        collapsed = np.flatnonzero((outer <= 0.0) & (w > 0.0) & (w < 1.0))
+        if collapsed.size:
+            raise CollapsedBandError(tuple(int(i) for i in collapsed))
     safe_outer = np.where(outer > 0.0, outer, 1.0)
     kappa = np.where(outer > 0.0, inner / safe_outer, 1.0)
     if cfg.buffer_ratio is not None:

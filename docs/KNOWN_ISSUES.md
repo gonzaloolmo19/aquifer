@@ -303,11 +303,13 @@ naturally to C < 0, but validation currently rejects it.
 The two modules disagree. The internal-transfer feasibility proof needs Σw* = 1. An implicit
 cash target would need an explicit cash pseudo-asset with its own band.
 
-### M3 — No minimum trade size, integer shares or fixed fees · Medium · Open
+### M3 — No minimum trade size, integer shares or fixed fees · Medium · Open (deferred)
 Trades of any size can be emitted, including fractions of a cent (e.g. tiny waterfilling
 allocations). A real execution layer needs rounding and a minimum ticket.
 Simulated (2026-12-17, `docs/RESEARCH.md`): putting the whole monthly contribution in the most
 underweight asset costs 0.01 bp per year more than splitting it, so one order is enough.
+Deferred (2026-12-18, user decision): minimum orders, minimum fund purchases and whole units or
+shares stay out of Phase 1 to keep the model simple. Whole ETF shares need prices (Phase 3).
 
 ### M4 — Sales-off mode levels absolute shortfalls · Low · By design
 When cash cannot cure every low breach, it equalises the gaps in weight units. A large and a
@@ -324,6 +326,9 @@ does not mean a problem remains; `unresolved` reports what is actually left.
 `w* ≤ 0`, `w* ≥ 1`, `σ_rel = 0` and `c = 0` all return a collapsed band `(w*, w*, 0)` without an
 error. A negative w* is probably a caller bug. With `c = 0` every deviation counts as a breach
 and triggers a trade.
+Since 2026-12-18, `compute_bands` (and so `plan_rebalance`) refuses the `c = 0` case for
+0 < w* < 1 unless asked (M11). The low-level functions in `leland.py` still return the collapsed
+band.
 
 ### M7 — σ_rel and γ are unspecified inputs · Medium · **Fixed**
 How σ_rel ("relative volatility") is defined and estimated is not specified, and the estimation
@@ -348,12 +353,15 @@ noise is not modelled. γ = 3 is an arbitrary default.
   - A traspaso takes several business days. That cost enters only through `transfer_cost`; the
     sequencing of orders is not modelled.
 
-### M10 — Report shows the pre-inflow weight next to a post-inflow status · Low · Open
+### M10 — Report shows the pre-inflow weight next to a post-inflow status · Low · **Fixed**
 `AssetLine.weight` is `W / W_tot`, but `status` is decided on `W / (W_tot + C)`. Example: a
 portfolio exactly on target that receives a 100 % inflow shows 40.0 % inside [36.1 %, 43.9 %]
 and `breached_low`. Show the diluted weight, or both. See also M5.
+**Resolution (2026-12-18):** `AssetLine.pre_trade_weight` holds W / (W_tot + C). The summary
+shows it in a *Diluted* column next to the current weight, with a footnote saying that the
+status compares it with the band. Test: `test_line_shows_the_diluted_weight_used_by_the_status`.
 
-### M11 — `Asset.cost` defaults to 0, which silently removes the band · Medium · Open
+### M11 — `Asset.cost` defaults to 0, which silently removes the band · Medium · **Fixed**
 With no cost there is no band, so any deviation triggers a transfer, even one of 0.01. In one
 simulated 120-month path (three funds, monthly inflow) the default gave 164 transfers, against 9
 with `cost = 0.001`. Make the cost mandatory, or warn when it is 0. See also M6.
@@ -363,11 +371,24 @@ three funds and an ETF, all at cost 0: every asset was flagged as breached, and 
 market, which belongs in `RebalanceConfig.transfer_cost`, and buying an ETF costs at least half
 its spread. The check should therefore look at the **effective** cost: refuse a band that
 collapses, unless the user asks for that explicitly.
+**Resolution (2026-12-18):**
+- `compute_bands` raises `CollapsedBandError` (a `ValueError`) when an asset with 0 < w* < 1
+  gets a zero outer band. That happens when its effective cost (own cost + in-group counter-leg
+  + `transfer_cost`) is zero and there is no `fixed_cost`.
+- `RebalanceConfig.allow_zero_bands=True` accepts collapsed bands.
+- `Portfolio.rebalance` names the assets in the error.
+- `Asset.cost` keeps its default of 0, because funds have no commission. It is the effective
+  cost that must not be zero.
+- How to estimate each cost: `docs/RESEARCH.md`, *Setting the costs*, and R22.
+- Tests: `test_collapsed_band_*` in `tests/test_rebalance.py` and
+  `test_collapsed_band_names_the_assets`.
 
-### M12 — `Asset` accepts numeric strings and fails later · Low · Open
+### M12 — `Asset` accepts numeric strings and fails later · Low · **Fixed**
 `Asset("X", 1.0, "5000")` passes validation because the value is checked as `float(value)` but
 stored unconverted. `rebalance` then raises an unrelated `TypeError`. This matters as soon as
 portfolios are loaded from CSV. Store the converted value or reject strings.
+**Resolution (2026-12-18):** `Asset` stores `float(...)` of `target_weight`, `value` and `cost`.
+Unparseable text still raises `ValueError`. Test: `test_numeric_strings_are_stored_as_floats`.
 
 ### M13 — One transfer cost for every pair of funds · Low · Open
 `transfer_cost` is global. In practice a transfer between funds of the same manager can be

@@ -8,6 +8,7 @@ from aquifer.portfolio import (
     Portfolio,
     RebalanceReport,
 )
+from aquifer.engine.rebalance import CollapsedBandError, RebalanceConfig
 
 __version__ = "0.1.0"
 
@@ -15,7 +16,9 @@ __all__ = [
     "DEFAULT_GROUP",
     "Asset",
     "AssetLine",
+    "CollapsedBandError",
     "Order",
     "Portfolio",
+    "RebalanceConfig",
     "RebalanceReport",
 ]

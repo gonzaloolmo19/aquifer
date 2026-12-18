@@ -227,7 +227,7 @@ def test_grouped_transit_matches_specification(seed: int) -> None:
 def test_residual_violation_is_minimal(fixed_cost: float, allow_sales: bool) -> None:
     """No breach is left that a legal trade could have avoided (KNOWN_ISSUES R21)."""
     rng = np.random.default_rng(21)
-    cfg = RebalanceConfig(fixed_cost=fixed_cost, allow_sales=allow_sales)
+    cfg = RebalanceConfig(fixed_cost=fixed_cost, allow_sales=allow_sales, allow_zero_bands=True)
     for _ in range(1000):
         n = int(rng.integers(2, 8))
         w = rng.dirichlet(np.full(n, rng.choice([0.5, 2.0, 10.0])))

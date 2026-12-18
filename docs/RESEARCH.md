@@ -102,10 +102,31 @@ From the consolidated Ley 35/2006 in the BOE:
 
 This is not tax advice.
 
+## Setting the costs
+
+The bands come from costs, so every asset that can trade needs one. A zero effective cost
+collapses its band: any deviation, however small, then triggers a trade. Since 2026-12-18 the
+engine refuses that with `CollapsedBandError` unless `allow_zero_bands=True` (M11).
+
+| Input | What it prices | How to estimate it | Typical value |
+|---|---|---|---|
+| `Asset.cost`, listed ETF | Commission plus half the bid-ask spread | Half the spread shown by the broker or exchange, in relative terms | 0.0003–0.001 |
+| `Asset.cost`, mutual fund | Purchase or redemption fees | Usually none for Spanish index funds | 0 |
+| `RebalanceConfig.transfer_cost` | Expected return lost while a fund transfer is out of the market | μ · d / 252 for d business days | 0.0005–0.001 |
+| `RebalanceConfig.fixed_cost` | Hassle and execution risk of a rebalancing event | A judgement, in money | 1–5 EUR |
+
+The out-of-market days are not a fixed cost. In expectation they cost the return the money would
+have earned, which is proportional to the amount moved and so justifies a band. Their
+uncertainty also has a cost, but that part is quadratic in the amount and about 25 times
+smaller. It does not create a band (Gârleanu & Pedersen 2013). The derivation is in
+KNOWN_ISSUES R22. A switch inside one manager that settles the same day costs about 0; one
+cost for all pairs is M13.
+
 ## Proposed next steps
 
-1. **Close Phase 1:** mandatory cost (M11), one order per contribution with a minimum size and
-   whole ETF shares (M3), and the two small report and input fixes (M10, M12).
+1. **Close Phase 1:** done on 2026-12-18 for the collapsed-band check (M11) and the report and
+   input fixes (M10, M12). Minimum orders, minimum purchases and whole fund units or ETF shares
+   (M3) are left out for now to keep the model simple. ETF shares need prices (Phase 3).
 2. **Phase 2, contracts.** Keep three things apart: the *plan* (asset, target, group, cost), the
    *holdings* (units or value, with a date) and the *prices* (ISIN, date, NAV, currency, source).
    Storing units lets values update themselves once prices arrive. Reject stale prices.

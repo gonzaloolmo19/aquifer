@@ -52,7 +52,13 @@ from typing import Final, Literal
 import numpy as np
 from numpy.typing import NDArray
 
-from aquifer.engine.rebalance import LOCKED, RebalanceConfig, RebalancePlan, plan_rebalance
+from aquifer.engine.rebalance import (
+    LOCKED,
+    CollapsedBandError,
+    RebalanceConfig,
+    RebalancePlan,
+    plan_rebalance,
+)
 
 __all__ = [
     "DEFAULT_GROUP",
@@ -79,7 +85,7 @@ Status = Literal["ok", "breached_high", "breached_low"]
 OrderKind = Literal["transfer", "contribution"]
 
 
-def _finite_non_negative(value: float, name: str) -> float:
+def _finite_non_negative(value: float | str, name: str) -> float:
     x = float(value)
     if not (math.isfinite(x) and x >= 0.0):
         raise ValueError(f"{name} must be finite and >= 0; got {value!r}")
@@ -94,9 +100,16 @@ class Asset:
         id: Unique key, e.g. an ISIN or ticker.
         target_weight: Strategic weight :math:`w^* \\in [0, 1]`.
         value: Current market value (money).
-        cost: One-way proportional trading cost (commission plus half-spread).
+        cost: One-way proportional cost of trading this asset itself: commission
+            plus half the bid-ask spread. For a listed ETF bought without
+            commission, use half its quoted spread (e.g. 0.0005 for a 0.10 %
+            spread). For a Spanish mutual fund, usually 0: the days out of the
+            market during a transfer go in ``RebalanceConfig.transfer_cost``.
         transfer_group: Label of its closed transfer group; ``None`` = locked.
         name: Optional human-readable name.
+
+    Numeric fields accept anything ``float()`` accepts, such as strings read from
+    a CSV, and are stored as ``float``.
     """
 
     id: str
@@ -112,8 +125,10 @@ class Asset:
         weight = _finite_non_negative(self.target_weight, "target_weight")
         if weight > 1.0:
             raise ValueError("target_weight must be <= 1")
-        _finite_non_negative(self.value, "value")
-        _finite_non_negative(self.cost, "cost")
+        # Store the converted floats, so numeric strings (e.g. from a CSV) work later.
+        object.__setattr__(self, "target_weight", weight)
+        object.__setattr__(self, "value", _finite_non_negative(self.value, "value"))
+        object.__setattr__(self, "cost", _finite_non_negative(self.cost, "cost"))
         if self.transfer_group is not None and (
             not isinstance(self.transfer_group, str) or not self.transfer_group
         ):
@@ -144,7 +159,12 @@ class Order:
 
 @dataclass(frozen=True, slots=True)
 class AssetLine:
-    """Per-asset view of a rebalancing decision (money and weight units)."""
+    """Per-asset view of a rebalancing decision (money and weight units).
+
+    ``weight`` is the current weight :math:`W_i / W_{tot}`. ``pre_trade_weight``
+    is :math:`W_i / (W_{tot} + C)`, already diluted by the inflow. ``status`` and
+    the band check use the latter (see :mod:`aquifer.engine.rebalance`).
+    """
 
     id: str
     name: str
@@ -152,6 +172,7 @@ class AssetLine:
     value: float
     target_weight: float
     weight: float
+    pre_trade_weight: float
     lower_band: float
     upper_band: float
     status: Status
@@ -205,7 +226,7 @@ class RebalanceReport:
     def summary(self) -> str:
         """Plain-text table of lines and orders (no I/O)."""
         head = (
-            f"{'Asset':<14}{'Group':<10}{'Value':>12}{'Target':>8}{'Weight':>8}"
+            f"{'Asset':<14}{'Group':<10}{'Value':>12}{'Target':>8}{'Weight':>8}{'Diluted':>9}"
             f"{'Band':>17}  {'Status':<14}{'Buy':>11}{'Sell':>11}{'Final':>8}"
         )
         rows = [head, "-" * len(head)]
@@ -214,7 +235,8 @@ class RebalanceReport:
             flag = ln.status + ("*" if ln.unresolved else "")
             rows.append(
                 f"{ln.id:<14.14}{(ln.transfer_group or 'locked'):<10.10}{ln.value:>12,.2f}"
-                f"{ln.target_weight:>8.1%}{ln.weight:>8.1%}{band:>17}  {flag:<14}"
+                f"{ln.target_weight:>8.1%}{ln.weight:>8.1%}{ln.pre_trade_weight:>9.1%}"
+                f"{band:>17}  {flag:<14}"
                 f"{ln.buy:>11,.2f}{ln.sell:>11,.2f}{ln.final_weight:>8.1%}"
             )
         rows.append("")
@@ -226,6 +248,7 @@ class RebalanceReport:
                 rows.append(f"  contribution  {o.amount:>12,.2f}  cash -> {o.target}")
         unresolved = ", ".join(self.unresolved_ids) or "none"
         rows.append("")
+        rows.append("Diluted: weight with the inflow in the total; Status compares it to Band.")
         rows.append(
             f"Cash inflow: {self.cash_inflow:,.2f}   Transit volume: {self.transit_volume:,.2f}"
             f"   Unresolved (*): {unresolved}"
@@ -343,11 +366,20 @@ class Portfolio:
     def rebalance(
         self, cash_inflow: float = 0.0, config: RebalanceConfig | None = None
     ) -> RebalanceReport:
-        """Plan the joint inflow + in-group transfer decision (see :mod:`aquifer.engine`)."""
+        """Plan the joint inflow + in-group transfer decision (see :mod:`aquifer.engine`).
+
+        Raises:
+            CollapsedBandError: An asset has a zero effective cost and no fixed cost,
+                so its band would collapse (see ``RebalanceConfig.allow_zero_bands``).
+        """
         c = _finite_non_negative(cash_inflow, "cash_inflow")
-        plan = plan_rebalance(
-            self.targets, self.values, c, self.costs, config, group_ids=self.group_ids
-        )
+        try:
+            plan = plan_rebalance(
+                self.targets, self.values, c, self.costs, config, group_ids=self.group_ids
+            )
+        except CollapsedBandError as err:
+            labels = tuple(self.ids[i] for i in err.indices)
+            raise CollapsedBandError(err.indices, labels) from None
         total = self.total_value
         final_total = math.fsum(plan.final_values)
         lines = []
@@ -365,6 +397,7 @@ class Portfolio:
                     value=asset.value,
                     target_weight=asset.target_weight,
                     weight=asset.value / total if total > 0.0 else 0.0,
+                    pre_trade_weight=float(plan.pre_trade_weights[i]),
                     lower_band=float(plan.bands.lower[i]),
                     upper_band=float(plan.bands.upper[i]),
                     status=status,

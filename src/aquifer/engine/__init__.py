@@ -11,6 +11,7 @@ from aquifer.engine.leland import (
 from aquifer.engine.rebalance import (
     LOCKED,
     Bands,
+    CollapsedBandError,
     RebalanceConfig,
     RebalancePlan,
     TransferSolution,
@@ -30,6 +31,7 @@ from aquifer.engine.waterfilling import (
 __all__ = [
     "LOCKED",
     "Bands",
+    "CollapsedBandError",
     "RebalanceConfig",
     "RebalancePlan",
     "TransferSolution",

@@ -19,6 +19,7 @@ from numpy.typing import NDArray
 
 from aquifer.engine.leland import effective_costs, impulse_band
 from aquifer.engine.rebalance import (
+    CollapsedBandError,
     RebalanceConfig,
     RebalancePlan,
     compute_bands,
@@ -397,8 +398,47 @@ def test_zero_target_asset_is_fully_liquidated() -> None:
 def test_frictionless_assets_return_exactly_to_target() -> None:
     """c = 0 collapses the band, so any deviation is a breach and the buffer is w* itself."""
     w = np.array([0.5, 0.5])
-    plan = plan_rebalance(w, np.array([51.0, 49.0]), 0.0, np.zeros(2))
+    cfg = RebalanceConfig(allow_zero_bands=True)
+    plan = plan_rebalance(w, np.array([51.0, 49.0]), 0.0, np.zeros(2), cfg)
     np.testing.assert_allclose(plan.final_values, [50.0, 50.0], atol=1e-12)
+
+
+def test_collapsed_band_is_refused_by_default() -> None:
+    """A zero effective cost is almost always a missing input (KNOWN_ISSUES M11)."""
+    w = np.array([0.5, 0.3, 0.2])
+    with pytest.raises(CollapsedBandError) as err:
+        plan_rebalance(w, np.array([50.0, 30.0, 20.0]), 0.0, np.array([0.0, 0.0, 0.001]),
+                       group_ids=[0, 0, -1])
+    assert err.value.indices == (0, 1)
+    assert isinstance(err.value, ValueError)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        RebalanceConfig(transfer_cost=0.0008),  # out-of-market days price the transfer
+        RebalanceConfig(fixed_cost=1.0),  # a fixed cost alone opens a band
+        RebalanceConfig(allow_zero_bands=True),  # explicit opt-in
+    ],
+)
+def test_collapsed_band_check_counts_every_cost(config: RebalanceConfig) -> None:
+    w = np.array([0.5, 0.3, 0.2])
+    plan = plan_rebalance(w, np.array([50.0, 30.0, 20.0]), 0.0, np.zeros(3), config)
+    assert np.all(plan.final_values > 0.0)
+    if not config.allow_zero_bands:
+        assert np.all(plan.bands.delta > 0.0)
+
+
+def test_collapsed_band_ignores_zero_and_full_targets() -> None:
+    """w* = 0 (liquidate) and w* = 1 (single asset) have no band to lose."""
+    bands = compute_bands(np.array([0.0, 1.0]), np.zeros(2))
+    np.testing.assert_array_equal(bands.delta, [0.0, 0.0])
+
+
+def test_counter_leg_cost_keeps_a_free_fund_band_open() -> None:
+    """A free fund in a group with a costly member still pays the counter-leg."""
+    bands = compute_bands(np.array([0.6, 0.4]), np.array([0.0, 0.002]))
+    assert np.all(bands.delta > 0.0)
 
 
 def test_inner_buffer_lies_within_outer_band() -> None:

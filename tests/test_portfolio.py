@@ -8,10 +8,13 @@ from collections import defaultdict
 import numpy as np
 import pytest
 
-from aquifer import DEFAULT_GROUP, Asset, Portfolio, RebalanceReport
+from aquifer import DEFAULT_GROUP, Asset, CollapsedBandError, Portfolio, RebalanceReport
 from aquifer.engine.rebalance import LOCKED, RebalanceConfig, plan_rebalance
 
 SEEDS = list(range(40))
+
+#: Transfers among free funds are priced by their days out of the market (KNOWN_ISSUES R22).
+FUNDS = RebalanceConfig(transfer_cost=0.0008)
 
 
 def spanish_portfolio() -> Portfolio:
@@ -108,7 +111,7 @@ def test_views_follow_asset_order() -> None:
 
 
 def test_default_group_is_a_single_pool() -> None:
-    pf = Portfolio.of(Asset("A", 0.6, 70.0), Asset("B", 0.4, 30.0))
+    pf = Portfolio.of(Asset("A", 0.6, 70.0, 0.001), Asset("B", 0.4, 30.0, 0.001))
     assert pf["A"].transfer_group == DEFAULT_GROUP
     np.testing.assert_array_equal(pf.group_ids, [0, 0])
     report = pf.rebalance()
@@ -182,7 +185,7 @@ def test_apply_round_trip(seed: int) -> None:
 
 def test_apply_rejects_foreign_or_stale_reports() -> None:
     pf = spanish_portfolio()
-    report = pf.rebalance(1_000.0)
+    report = pf.rebalance(1_000.0, FUNDS)
     with pytest.raises(ValueError):
         Portfolio.of(Asset("A", 1.0, 10.0)).apply(report)
     with pytest.raises(ValueError):
@@ -191,11 +194,40 @@ def test_apply_rejects_foreign_or_stale_reports() -> None:
 
 def test_summary_mentions_every_asset_and_order() -> None:
     pf = spanish_portfolio()
-    text = pf.rebalance(2_000.0).summary()
+    text = pf.rebalance(2_000.0, FUNDS).summary()
     for asset_id in pf.ids:
         assert asset_id in text
     assert "Orders:" in text and "transfer" in text and "contribution" in text
     assert "FUND_A -> FUND_B" in text
+    assert "Diluted" in text
+
+
+def test_collapsed_band_names_the_assets() -> None:
+    """Free funds with no transfer cost would trade on any deviation (KNOWN_ISSUES M11)."""
+    with pytest.raises(CollapsedBandError) as err:
+        spanish_portfolio().rebalance(1_000.0)
+    assert err.value.labels == ("FUND_A", "FUND_B", "FUND_C")
+    assert "FUND_A" in str(err.value)
+
+
+def test_line_shows_the_diluted_weight_used_by_the_status() -> None:
+    """A portfolio on target that doubles with an inflow is breached low (KNOWN_ISSUES M10)."""
+    pf = Portfolio.of(Asset("A", 0.4, 40.0, 0.001), Asset("B", 0.6, 60.0, 0.001, None))
+    line = pf.rebalance(100.0).line("A")
+    assert line.weight == pytest.approx(0.4)
+    assert line.pre_trade_weight == pytest.approx(0.2)
+    assert line.status == "breached_low" and line.pre_trade_weight < line.lower_band
+
+
+def test_numeric_strings_are_stored_as_floats() -> None:
+    """CSV input arrives as text (KNOWN_ISSUES M12)."""
+    asset = Asset("X", "0.5", "5000", "0.001")  # type: ignore[arg-type]
+    assert (asset.target_weight, asset.value, asset.cost) == (0.5, 5000.0, 0.001)
+    assert all(isinstance(x, float) for x in (asset.target_weight, asset.value, asset.cost))
+    pf = Portfolio.of(asset, Asset("Y", 0.5, 5000.0, 0.001))
+    assert pf.rebalance(100.0).line("X").final_value > 5000.0
+    with pytest.raises(ValueError):
+        Asset("X", 0.5, "five")  # type: ignore[arg-type]
 
 
 def test_rebalance_rejects_negative_cash() -> None:
