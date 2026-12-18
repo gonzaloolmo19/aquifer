@@ -14,7 +14,7 @@ ETFs. It may be published for others and as a portfolio piece.
 | Phase | Scope | Status |
 |---|---|---|
 | 1. Mathematical engine | Deterministic core with no I/O: waterfilling, bands, joint rebalancing, invariants | Closed for now (2026-12-18); deferred items in [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) |
-| 2. Schemas and data contracts | What a portfolio, a holding, a price and a plan look like, and how they are validated | Not started |
+| 2. Schemas and data contracts | What a portfolio, a holding, a price and a plan look like, and how they are validated | Built (2026-12-18): [`DATA.md`](DATA.md) |
 | 3. Data acquisition | Prices and NAVs, kept strictly apart from the calculation | Not started |
 | 4. Orchestration | A scheduler and a Telegram bot that notifies | Not started |
 
@@ -26,7 +26,9 @@ ETFs. It may be published for others and as a portfolio piece.
    transfer that does.
 4. Trade back to near the crossed edge, not to the centre, to keep little money out of the market.
 5. The user chooses whether sales are allowed. By default they are.
-6. Funds move between each other without tax. ETFs are locked and only receive new money.
+6. Funds move between each other without tax. ETFs only receive new money for now. Selling
+   one is wanted when the imbalance costs more than the tax (R19, decided 2026-12-18), which is
+   why the operations log keeps FIFO lots.
 7. A per-asset sell cost with taxes was considered and postponed, as too complex for its value.
 8. Formulas need a paper or an explicit justification. Known problems are written down.
 9. The engine does no I/O, ever. Code, comments and docs are in English.
@@ -34,6 +36,13 @@ ETFs. It may be published for others and as a portfolio piece.
     refuses that unless asked. A fund transfer is priced by its days out of the market.
 11. Minimum orders, minimum purchases and whole units or shares are left out for now, for
     simplicity (2026-12-18).
+12. Phase 2 formats (2026-12-18):
+    - the plan is TOML, written by hand;
+    - the operations log and prices are CSV;
+    - the recommendation is JSON;
+    - validation uses pydantic, outside the engine;
+    - holdings are derived from an append-only operations log, never typed in;
+    - only EUR for now (M14).
 
 ## The original Phase 1 specification
 

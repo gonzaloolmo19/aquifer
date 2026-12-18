@@ -205,7 +205,7 @@ in place.
 - **Quantified (2026-12-17, `docs/RESEARCH.md`):** a simulation study with monthly checks finds
   the formula's width within 0.04 bp per year of the best one. No correction is needed.
 
-### R19 — Taxable sales are not modelled; locked assets are fixed only by inflows · Medium · By design
+### R19 — Taxable sales are not modelled; locked assets are fixed only by inflows · Medium · Open (planned)
 - **Where:** transfer groups (`group_ids` / `Asset.transfer_group`).
 - **Problem:** The engine never sells a locked asset, such as a listed ETF, which cannot be
   transferred tax-free in Spain (art. 94.1.a LIRPF; excluded since Ley 11/2021). It also never
@@ -228,6 +228,14 @@ in place.
   band of an asset with a 30 % target is about ±11 points, against ±3.5 for a fund. Locking is
   therefore a good approximation. A cheap extension would only warn when a locked asset is above
   that wider band.
+- **Decision (2026-12-18):** ETFs **may be sold** when the imbalance costs more than the tax.
+  This is wanted, no longer by design. Phase 2 provides the inputs:
+  - FIFO lots and cost basis from the operations log (`aquifer.holdings`);
+  - `aquifer.tax.estimate_sale`, which gives the gain and extra tax of a sale;
+  - the gain already realised this year.
+
+  Still to do in the engine: a per-asset sell cost, tax per EUR sold (see
+  `SaleEstimate.tax_rate_on_proceeds`), in the band and in the transfer decision.
 
 ### R20 — Residual-violation tie-break across groups is a levelling rule · Low · By design
 - **Where:** case B2 of the grouped transfer (cash cannot even cover the breaches that no
@@ -395,6 +403,26 @@ Unparseable text still raises `ValueError`. Test: `test_numeric_strings_are_stor
 immediate, while one between managers leaves the money out of the market for days. The engine
 cannot prefer the first. Pairs would need the min-cost flow of R19.
 
+### M14 — Only EUR · Low · Open (planned)
+Plans, prices and recommendations reject any currency but EUR (`Currency` in
+`aquifer.contracts.common`). The user wants several currencies later (2026-12-18), e.g. an ETF
+quoted in USD.
+- **Needed:** exchange rates by date as another price series, conversion in
+  `aquifer.valuation`, and acquisition costs kept in EUR at the rate of the purchase date, as the
+  tax rules require.
+- **Prepared:** prices already carry a `currency` column, so adding currencies will not change
+  the formats.
+
+### M15 — The operations log has no dividends, splits or fees paid in units · Low · Open
+`Operation` knows only `buy`, `sell`, `transfer_out` and `transfer_in`.
+- **Splits:** a split changes the units without a trade and cannot be recorded. A workaround is
+  a sell and a buy at cost, but that would create a false disposal.
+- **Fees paid in units:** a fee taken by cancelling units cannot be recorded either.
+- **Dividends:** they do not change the units, but they are savings income, so they belong in
+  the tax base of `aquifer.tax`.
+
+The typical portfolio of index funds and accumulating ETFs needs none of these.
+
 ---
 
 ## C. Numerical and engineering
@@ -435,3 +463,8 @@ ratio now means "no ceiling" explicitly.
 `filterwarnings = ["error"]` also turns plugin warnings into errors. With a system-wide pytest
 that has an old `pytest-asyncio`, the run stops before collecting any test. The project venv is
 not affected.
+
+### N9 — Money in transit is valued at its redemption amount · Low · By design
+While a fund transfer is pending (`transfer_out` without `transfer_in`), `aquifer.valuation`
+counts the redeemed EUR in the destination fund. The destination's price moves during those
+days are ignored. Over 3–5 days this is a small error, and it is the risk R22 describes.
