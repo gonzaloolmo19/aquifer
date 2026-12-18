@@ -49,12 +49,7 @@ from typing import Final
 import numpy as np
 from numpy.typing import NDArray
 
-from aquifer.engine.rebalance import (
-    Bands,
-    RebalanceConfig,
-    compute_bands,
-    minimal_internal_transfer,
-)
+from aquifer.engine.rebalance import GroupTargets, RebalanceConfig, plan_rebalance
 
 FloatArray = NDArray[np.float64]
 DATA: Final = Path(__file__).resolve().parent / "data" / "shield_returns.csv"
@@ -119,79 +114,30 @@ def _engine(
     fixed_cost: float = FIXED_COST,
     shield_width: float = 1.0,
     all_width: float = 1.0,
+    group_targets: GroupTargets = "scaled",
 ) -> FloatArray:
-    """The aquifer decision, with optional band multipliers (shield only, or every asset)."""
+    """The aquifer decision, with optional band multipliers (shield only, or every asset).
+
+    ``group_targets="absolute"`` is the engine before the R24 fix (transfer ping-pong).
+    """
     total = float(values.sum()) + cash
     cfg = RebalanceConfig(
         allow_sales=allow_sales,
         tracking_aversion=AVERSION,
         fixed_cost=fixed_cost,
         transfer_cost=TRANSFER_COST,
+        group_targets=group_targets,
     )
-    bands = compute_bands(setup.target, COSTS, cfg, portfolio_value=total, group_ids=GROUPS)
-    if shield_width != 1.0 or all_width != 1.0:
-        bands = _widen(bands, setup.target, shield_width, all_width)
-    sol = minimal_internal_transfer(
-        values / total, setup.target, bands, cash_fraction=cash / total,
-        allow_sales=allow_sales, group_ids=GROUPS,
-    )
-    out: FloatArray = sol.weights * total
-    return out
+    scale = np.full(4, all_width)
+    scale[TREND] *= shield_width
+    plan = plan_rebalance(setup.target, values, cash, COSTS, cfg, group_ids=GROUPS,
+                          band_scale=scale)
+    return plan.final_values
 
 
-def _engine_rescaled(
-    values: FloatArray,
-    cash: float,
-    setup: Setup,
-    *,
-    allow_sales: bool = True,
-    shield_width: float = 1.0,
-    all_width: float = 1.0,
-    fixed_cost: float = FIXED_COST,
-) -> FloatArray:
-    """Candidate fix for transfer ping-pong (KNOWN_ISSUES R24), in two stages.
-
-    1. Place the cash with the engine and no sales, against the real targets.
-    2. Decide the transfers inside the fund group with the group's targets scaled to the money
-       it actually holds. The locked ETFs keep their weights as targets, since transfers
-       cannot change them. The funds are then judged on their split, not on a group-wide
-       shortfall that no transfer can repair.
-    """
-    placed = _engine(values, cash, setup, allow_sales=False)
-    if not allow_sales:
-        return placed
-    total = float(placed.sum())
-    x = placed / total
-    funds = GROUPS >= 0
-    w = setup.target.copy()
-    w[~funds] = x[~funds]
-    w[funds] = setup.target[funds] * x[funds].sum() / setup.target[funds].sum()
-    scaled = Setup(target=w, start=setup.start, monthly=setup.monthly, drag=setup.drag)
-    return _engine(placed, 0.0, scaled, shield_width=shield_width, all_width=all_width,
-                   fixed_cost=fixed_cost)
-
-
-def _widen(bands: Bands, w: FloatArray, shield: float, every: float) -> Bands:
-    scale = np.full(w.size, every)
-    scale[TREND] *= shield
-    delta = bands.delta * scale
-    lower = np.maximum(0.0, w - delta)
-    upper = np.minimum(1.0, w + delta)
-    inner_lower = np.clip(w - bands.kappa * delta, lower, upper)
-    inner_upper = np.clip(w + bands.kappa * delta, lower, upper)
-    return Bands(lower, upper, inner_lower, inner_upper, delta, bands.kappa)
-
-
-def aquifer(**kwargs: float | bool) -> Policy:
+def aquifer(**kwargs: float | bool | str) -> Policy:
     def step(v: FloatArray, c: float, t: int, hist: FloatArray, rf: FloatArray, s: Setup) -> FloatArray:
         return _engine(v, c, s, **kwargs)  # type: ignore[arg-type]
-
-    return step
-
-
-def rescaled(**kwargs: float) -> Policy:
-    def step(v: FloatArray, c: float, t: int, hist: FloatArray, rf: FloatArray, s: Setup) -> FloatArray:
-        return _engine_rescaled(v, c, s, **kwargs)  # type: ignore[arg-type]
 
     return step
 
@@ -210,9 +156,8 @@ def trend_gate(
         down = t + 1 >= lookback and float(np.prod(1.0 + hist[t + 1 - lookback:t + 1, WORLD])) < 1.0
         weight = v[TREND] / (v.sum() + c)
         blocked = down and weight <= cap * s.target[TREND]
-        if fixed:
-            return _engine_rescaled(v, c, s, allow_sales=not blocked, shield_width=shield_width)
-        return _engine(v, c, s, allow_sales=not blocked, shield_width=shield_width)
+        return _engine(v, c, s, allow_sales=not blocked, shield_width=shield_width,
+                       group_targets="scaled" if fixed else "absolute")
 
     return step
 
@@ -274,13 +219,13 @@ def yearly_to_target() -> Policy:
 
 POLICIES: Final[dict[str, Policy]] = {
     "contributions only, never transfer": aquifer(allow_sales=False),
-    "aquifer as is today (ping-pong)": aquifer(),
-    "aquifer fixed (R24)": rescaled(),
-    "fixed, no fixed cost": rescaled(fixed_cost=0.0),
-    "fixed, shield band x1.5": rescaled(shield_width=1.5),
-    "fixed, shield band x2": rescaled(shield_width=2.0),
-    "fixed, shield band x3": rescaled(shield_width=3.0),
-    "fixed, every band x2": rescaled(all_width=2.0),
+    "aquifer before R24 fix (ping-pong)": aquifer(group_targets="absolute"),
+    "aquifer fixed (R24)": aquifer(),
+    "fixed, no fixed cost": aquifer(fixed_cost=0.0),
+    "fixed, shield band x1.5": aquifer(shield_width=1.5),
+    "fixed, shield band x2": aquifer(shield_width=2.0),
+    "fixed, shield band x3": aquifer(shield_width=3.0),
+    "fixed, every band x2": aquifer(all_width=2.0),
     "fixed + trend gate 12m": trend_gate(fixed=True),
     "fixed + trend gate 6m": trend_gate(lookback=6, fixed=True),
     "fixed + gate 12m + shield x2": trend_gate(shield_width=2.0, fixed=True),

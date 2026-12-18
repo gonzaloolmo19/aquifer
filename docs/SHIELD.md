@@ -61,8 +61,8 @@ out of the market for 4 business days.
 
 **Policies.**
 - never transfer;
-- the engine as it is today;
-- the engine with the R24 fix;
+- the engine before the R24 fix (`group_targets="absolute"`);
+- the engine with the R24 fix, now the default;
 - the fixed engine with the shield's band ×1.5, ×2 or ×3, or every band ×2;
 - the fixed engine with a trend gate: no transfer while the world fund's 12-month (or 6-month)
   return is negative, unless the shield exceeds twice its target;
@@ -77,9 +77,12 @@ Next month the transfer reverses.
 
 On the historical path the engine made **136 transfers, 53 of which reversed** the previous
 one. Judging transfers inside the group against targets scaled to the money the group actually
-holds gives **22 transfers and no reversals**, with the same tracking loss and slightly higher
-wealth. Over the bootstrap the fix cuts transfers 2.4–3.6 times, with no cost in return. It is
-the clearest result of the study.
+holds gives **23 transfers and no reversals**, a lower tracking loss (0.55 against 0.60 bp/yr)
+and a CAGR of 9.80 % against 9.73 %. Over the bootstrap the fix cuts transfers 1.8–3.9 times,
+and its final wealth is 0.03–0.24 % higher. It is the clearest result of the study.
+
+The fix is now in the engine (`RebalanceConfig.group_targets="scaled"`, the default), and the
+tables below were produced with it.
 
 ## Results
 
@@ -88,44 +91,47 @@ points, and negative is better.
 
 | Policy | Δ final wealth | Better in | Δ CAGR (bp) | Δ max drawdown (pp) | Transfers / yr |
 |---|---|---|---|---|---|
-| Engine as it is today | −0.02 % | 49 % | +0.1 | +0.14 | 0.72 |
-| **Engine with R24 fix** | — | — | — | — | **0.30** |
-| Shield band ×2 | +0.02 % | 53 % | −0.2 | −0.20 | 0.14 |
-| Every band ×2 | −0.23 % | 41 % | −1.6 | −0.41 | 0.07 |
-| Trend gate 12 m | −0.59 % | 25 % | −4.3 | −0.89 | 0.15 |
-| Covariance-aware, 0.5 y | +0.06 % | 52 % | +0.3 | −0.17 | 0.34 |
-| Yearly back to target | −0.62 % | 28 % | −4.4 | −0.31 | 0.91 |
-| Never transfer | −1.36 % | 18 % | −9.4 | −1.21 | 0 |
+| Engine before the R24 fix | −0.11 % | 47 % | −0.5 | +0.19 | 0.72 |
+| **Engine with R24 fix** | — | — | — | — | **0.32** |
+| Shield band ×2 | +0.05 % | 53 % | +0.3 | −0.18 | 0.17 |
+| Every band ×2 | −0.27 % | 41 % | −2.0 | −0.41 | 0.08 |
+| Trend gate 12 m | −0.50 % | 29 % | −3.8 | −0.94 | 0.16 |
+| Covariance-aware, 0.5 y | −0.05 % | 48 % | −0.5 | −0.13 | 0.34 |
+| Yearly back to target | −0.71 % | 26 % | −5.0 | −0.25 | 0.91 |
+| Never transfer | −1.45 % | 19 % | −10.1 | −1.16 | 0 |
 
 The trend gate depends on how good the trend fund is:
 
 | Scenario | Trend gate: Δ CAGR (bp) | Δ max drawdown (pp) | Better in |
 |---|---|---|---|
-| Optimistic fund (drag 4 %) | +1.3 | −1.13 | 41 % |
-| Base (drag 7.2 %) | −4.3 | −0.89 | 25 % |
-| Pessimistic fund (drag 10 %) | −6.4 | −0.72 | 18 % |
-| No contributions, 100k | −2.6 | −0.89 | 30 % |
-| 10 % shield | +0.4 | −0.61 | 38 % |
+| Optimistic fund (drag 4 %) | +2.4 | −1.20 | 44 % |
+| Base (drag 7.2 %) | −3.8 | −0.94 | 29 % |
+| Pessimistic fund (drag 10 %) | −6.6 | −0.75 | 24 % |
+| No contributions, 100k | −2.6 | −0.87 | 29 % |
+| 10 % shield | +2.0 | −0.66 | 48 % |
 
 Historical path, base case (CAGR / max drawdown):
-- fixed engine: 9.75 % / 45.6 %;
-- shield ×2: 9.77 % / 45.4 %;
-- trend gate 12 m: 9.64 % / 44.6 %;
+- engine before the fix: 9.73 % / 46.4 %;
+- engine with the fix: 9.80 % / 45.1 %;
+- shield ×2: 9.80 % / 44.9 %;
+- trend gate 12 m: 9.66 % / 43.5 %;
 - covariance-aware 0.5 y: 9.67 % / 45.1 %.
 
 ## Conclusions
 
-1. **Fix R24 first.** It removes useless transfers and costs nothing.
+1. **Fix R24 first.** It removes useless transfers and costs nothing. Done: it is the engine's
+   default since 2026-12-18.
 2. **No rule beats the fixed engine robustly.** Every policy that keeps the portfolio near
-   target ends within ±0.6 % of final wealth after 20 years, and most win in about half the
+   target ends within ±0.7 % of final wealth after 20 years, and most win in about half the
    paths. The differences are smaller than the uncertainty about the trend fund's own net
    return.
 3. **A wider band for the shield (×1.5–2) is a reasonable option, not a necessity.** It halves
-   the transfers, leaves return unchanged and trims drawdown by 0.2 points. ×2 and ×3 give the
+   the transfers, leaves return unchanged and trims drawdown by 0.2 points. Set it with
+   `band_multiplier` in the plan. ×2 and ×3 give the
    same result, because past ×2 the world fund's band triggers the transfer first.
-4. **The trend gate is insurance, not return.** It lowers the maximum drawdown by 0.6–1.1
-   points in every scenario. It pays for that with 4–6 bp a year unless the trend fund is
-   strong. This matches Rattray et al.: holding the trend fund already does most of the work.
+4. **The trend gate is insurance, not return.** It lowers the maximum drawdown by 0.7–1.2
+   points in every scenario. It pays for that with 3–7 bp a year, unless the trend fund is
+   strong or the shield is small, when it gains about 2 bp. This matches Rattray et al.: holding the trend fund already does most of the work.
    It needs price history (Phase 3) and is worth offering only as an option.
 5. **Correlation-aware transfers add nothing measurable.** This confirms the earlier result in
    [`RESEARCH.md`](RESEARCH.md).
