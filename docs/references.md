@@ -214,6 +214,42 @@ checked against the original.
 - **Indexa Capital.** Reajustes automáticos en las carteras de fondos. Thresholds of a Spanish
   robo-advisor. *Read (support page)* — https://support.indexacapital.com/es/esp/rebalanceo
 
+## 4c. Trend-following shields, crisis behaviour and rebalancing timing
+
+Used by `research/shield_study.py` and [`SHIELD.md`](SHIELD.md).
+
+- **Moskowitz, T. J., Ooi, Y. H. & Pedersen, L. H. (2012).** Time series momentum. *Journal of
+  Financial Economics* 104(2), 228–250. Returns over the past 1–12 months predict returns going
+  forward in 58 futures markets. Their factor, updated by AQR, stands in for the trend fund.
+  *Data used* — https://www.aqr.com/Insights/Datasets/Time-Series-Momentum-Factors-Monthly
+- **Hurst, B., Ooi, Y. H. & Pedersen, L. H. (2017).** A century of evidence on trend-following
+  investing. *Journal of Portfolio Management* 44(1). Trend did well in 8 of the 10
+  largest crises since 1880; its returns form a "smile" against the stock market. *Searched* —
+  https://www.trendfollowing.com/whitepaper/Century_Evidence_Trend_Following.pdf
+- **Babu, A., Hoffman, B., Levine, A., Ooi, Y. H., Schroeder, S. & Stamelos, E. (2020).** You
+  can't always trend when you want. AQR research paper, February 2020. Weaker returns in
+  the 2010s are explained by smaller market moves, not by a broken strategy. *Searched* —
+  https://www.semanticscholar.org/paper/026183fc6226e422c7bd0671c646ed832bfc2f28
+- **Granger, N., Greenig, D., Harvey, C. R., Rattray, S. & Zou, D. (2014).** Rebalancing risk.
+  SSRN 2488552. Rebalancing is buy-and-hold plus a short straddle on the assets' relative
+  performance, so it deepens drawdowns when assets diverge. A momentum overlay improves the
+  timing. *Searched (abstract)* — https://ssrn.com/abstract=2488552
+- **Harvey, C. R., Hoyle, E., Rattray, S., Sargaison, M., Taylor, D. & Van Hemert, O. (2019).**
+  The best of strategies for the worst of times: can portfolios be crisis proofed? *Journal of
+  Portfolio Management* 45(5), 7–28. Of the defensive strategies tested from 1985 to 2018, trend
+  following and quality did best in the eight worst S&P 500 drawdowns. *Searched* —
+  https://www.researchgate.net/publication/334161168
+- **Rattray et al. (2020)**, listed in §4a, is the basis of the trend gate. Rebalancing is
+  delayed while the 12-month equity trend is negative, as a cheaper substitute for, or a
+  complement to, a trend allocation. *Searched (abstract and lecture slides)* —
+  https://people.duke.edu/~charvey/Teaching/663_2021/Public_Presentations_663/663_Rebalancing_2021.pdf
+- **Politis, D. N. & Romano, J. P. (1994).** The stationary bootstrap. *Journal of the American
+  Statistical Association* 89(428), 1303–1313. Resamples blocks of random length, which keeps
+  the serial dependence that a trend study needs. *Method used.*
+- **Kenneth R. French Data Library.** Developed-market factors and the 6 size–value and 6
+  size–momentum portfolios. *Data used* —
+  https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html
+
 ## 4b. Spanish tax rules behind transfer groups
 
 - **Ley 35/2006 del IRPF, art. 94.1.a.** Transfers between collective investment schemes
