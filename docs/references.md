@@ -267,6 +267,40 @@ Used by `research/shield_study.py` and [`SHIELD.md`](SHIELD.md).
 
   Not legal advice; binding rulings were not checked.
 
+## 4d. Capital-gains taxes and rebalancing
+
+Used by `research/tax_study.py` and [`TAX.md`](TAX.md).
+
+- **Leland, H. E. (1999/2000).** RPF-290 (see §3), §VIII(b) "Asymmetric buying/selling costs
+  and optimal strategies in the presence of capital gains taxes". *Read.*
+  - Models the tax as a sell cost `k_s` (e.g. 0.10 = half the price taxable at 20 %).
+  - With `k_s = .10`, `k_b = .01`, λ = 10, the band is [.534, .661]. With symmetric costs it
+    would be about [.562, .669]: the upper edge matches the symmetric `k_s` band, and the lower
+    edge drops.
+  - Footnote 18: losses assumed realised at once; constant rates and basis.
+  - Text: https://escholarship.org/uc/item/0fw6k0hm
+- **Dammon, R. M., Spatt, C. S. & Zhang, H. H. (2001).** Optimal consumption and investment
+  with capital gains taxes. *Review of Financial Studies* 14(3), 583–616. *Abstract read.*
+  The incentive to rediversify falls with the embedded gain and with age (tax forgiven at
+  death). https://ideas.repec.org/a/oup/rfinst/v14y2001i3p583-616.html
+- **Constantinides, G. (1983).** Capital market equilibrium with personal tax. *Econometrica*
+  51, 611–636; and **(1984)** Optimal stock trading with personal taxes. *Journal of Financial
+  Economics* 13, 65–89. Realise losses, defer gains. *Searched, not read.*
+- **Das, S. R., Ding, D., Ostrov, D. et al.** Efficient trading in taxable portfolios. A
+  no-trade band plus immediate loss realisation. *Searched, not read* —
+  https://webpages.scu.edu/ftp/dostrov/publications/JOIS.pdf
+- **Dai, M., Liu, H. & Xu, J.** A portfolio rebalancing theory of disposition effect. With
+  trading costs it can pay to defer losses. *Searched, not read* —
+  https://english.ckgsb.edu.cn/sites/default/files/files/Disposition-CKGSB.pdf
+- **Gallmeyer, M., Kaniel, R. & Tompaidis, S. (2006).** Tax management strategies with multiple
+  risky assets. *Journal of Financial Economics*. *Searched, not read.*
+- **LIRPF.** Several articles apply (*searched*: AEAT, Manual práctico IRPF 2025, c11):
+  - FIFO: art. 37.2 for shares and listed securities, art. 94.1.a for funds;
+  - art. 33.3.b: no gain on death;
+  - art. 33.5.f: losses deferred if homogeneous securities are bought within two months.
+
+  Source: https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-practicos/irpf-2025/c11-ganancias-perdidas-patrimoniales/determinacion-importe-ganancias-perdidas-patrimon-especificas/transmisiones-reembolsos-acciones-iic/regimen-general.html
+
 ## 5. Other results seen during the search (not used)
 
 - Kitces, M. — *An in-depth look at optimal rebalancing strategies* (webinar handouts).

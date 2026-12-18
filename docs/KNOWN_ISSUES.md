@@ -205,7 +205,7 @@ in place.
 - **Quantified (2026-12-17, `docs/RESEARCH.md`):** a simulation study with monthly checks finds
   the formula's width within 0.04 bp per year of the best one. No correction is needed.
 
-### R19 — Taxable sales are not modelled; locked assets are fixed only by inflows · Medium · Open (planned)
+### R19 — Taxable sales are not modelled; locked assets are fixed only by inflows · Low · By design (measured)
 - **Where:** transfer groups (`group_ids` / `Asset.transfer_group`).
 - **Problem:** The engine never sells a locked asset, such as a listed ETF, which cannot be
   transferred tax-free in Spain (art. 94.1.a LIRPF; excluded since Ley 11/2021). It also never
@@ -236,6 +236,16 @@ in place.
 
   Still to do in the engine: a per-asset sell cost, tax per EUR sold (see
   `SaleEstimate.tax_rate_on_proceeds`), in the band and in the transfer decision.
+- **Measured (2026-12-18, [`TAX.md`](TAX.md)):**
+  - **Rule.** Leland's tax-aware rule (§VIII(b)): the sell cost is `k + τ·g`, and a component
+    above that band sells, taxed, down to its inner buffer.
+  - **Frequency.** It sells about once in 10 to 100 years.
+  - **Result.** It **loses** 0.1–1.8 bp/yr against never selling, and is better in only
+    3–21 % of 1000 paths. With the factor premia removed it breaks even.
+  - **Alternatives.** Ignoring the tax costs 2.5–12.6 bp/yr; yearly back to target costs
+    6–18 bp/yr.
+  - **Decision pending with the user.** Keep the engine as is. At most, add an informational
+    check: show the tax-aware band and the estimated tax of a sale when an ETF passes it.
 
 ### R20 — Residual-violation tie-break across groups is a levelling rule · Low · By design
 - **Where:** case B2 of the grouped transfer (cash cannot even cover the breaches that no
