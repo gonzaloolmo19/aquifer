@@ -6,3 +6,6 @@ __pycache__/
 *.egg-info/
 build/
 dist/
+
+# Downloaded research data (see research/fetch_shield_data.py)
+research/data/

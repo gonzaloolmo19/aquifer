@@ -332,6 +332,36 @@ in place.
   Measure them by simulation before building either. A trend gate can lose in V-shaped
   recoveries such as 2020.
 
+### R24 — Transfer ping-pong when locked assets squeeze a fund group · High · Open
+- **Where:** `minimal_internal_transfer`, closed groups with `fixed_cost > 0` (κ < 1).
+- **Problem:** A locked ETF above its band cannot be sold, so the fund group holds less than
+  its targets add up to. Its members' inner buffers then cannot all fit. When one fund
+  breaches low:
+  1. it is lifted to its inner buffer;
+  2. the other fund is sold down to the edge of its outer band;
+  3. a month of drift later, that one breaches low and the transfer reverses.
+
+  Each reversal is a useless transfer, out of the market for days.
+- **Found (2026-12-18, `research/shield_study.py`):** on the historical path from 1990 to 2026,
+  the portfolio was 55 % world fund, 15 % SCV ETF, 15 % momentum ETF and 15 % trend fund,
+  with F = 2 EUR. The engine made 136 transfers, and 53 of them reversed the one made 1–2
+  months before. In 2004–05 the SCV ETF sat at 22.5 % against an upper band of 17.9 %, and
+  the transfer alternated direction every month.
+- **Not affected:**
+  - with κ = 1 (no fixed cost), only 4 reversals;
+  - a single pool, where Σ inner buffers ≤ 1 always fits (the feasibility proof);
+  - a group whose total is on target.
+- **Candidate fix, tested in the study:**
+  1. place the cash against the real targets;
+  2. decide transfers inside a closed group against its targets scaled to the money it holds,
+     w̃ᵢ = wᵢ · p_G / w_G, with the locked weights fixed.
+
+  Result: 22 transfers, 0 reversals, the same tracking loss (0.60 bp/yr) and slightly higher
+  final wealth.
+- **Cost of the fix:** the guarantee "L0 is minimal against the absolute outer bands" no longer
+  holds inside a squeezed group. A fund can stay just outside its absolute band when no
+  transfer can mend the group's shortfall without moving the other fund away from its target.
+
 ---
 
 ## B. Modelling and API limitations
