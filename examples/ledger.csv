@@ -1,0 +1,11 @@
+# Example operations log. Append one row per operation; never edit old rows.
+# A fund transfer is two rows: transfer_out when redeemed, transfer_in when received.
+date,kind,isin,units,amount,counterparty,note
+2024-03-04,buy,ZZ0000000016,80,16000.00,,opening position
+2024-03-04,buy,ZZ0000000024,300,3600.00,,
+2024-03-04,buy,ZZ0000000032,90,10800.00,,
+2024-03-05,buy,ZZ0000000040,60,4500.00,,60 shares including fees
+2025-01-02,buy,ZZ0000000016,20,4600.00,,
+2025-06-10,transfer_out,ZZ0000000032,10,1180.00,ZZ0000000024,rebalance
+2025-06-13,transfer_in,ZZ0000000024,95.2,,ZZ0000000032,
+2026-12-14,transfer_out,ZZ0000000016,5,1300.00,ZZ0000000032,still in transit
