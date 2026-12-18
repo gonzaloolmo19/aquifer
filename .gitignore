@@ -9,3 +9,6 @@ dist/
 
 # Downloaded research data (see research/fetch_shield_data.py)
 research/data/
+
+# Personal plans, ledgers, prices and recommendations (see docs/DATA.md)
+private/

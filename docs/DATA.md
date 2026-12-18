@@ -26,6 +26,20 @@ aquifer schema    --out schemas/
 Exit code 0 means success. Exit code 2 means invalid input; every problem is printed with its
 file, line and field.
 
+### Keeping your own portfolio private
+
+Real plans, ledgers, prices and recommendations hold personal financial data. Keep them in
+`private/`, which git ignores, or anywhere outside the repository; the command takes any
+path:
+
+```
+mkdir -p private && cp examples/*.toml examples/*.csv private/
+aquifer recommend --plan private/plan.toml --ledger private/ledger.csv \
+                  --prices private/prices.csv --json private/recommendation.json
+```
+
+Only fictitious data belongs in `examples/` and in the tests.
+
 ## Common rules
 
 - Amounts are in **EUR**; other currencies are rejected for now (KNOWN_ISSUES M14).
