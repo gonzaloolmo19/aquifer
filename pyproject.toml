@@ -5,9 +5,12 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "aquifer"
 version = "0.1.0"
-description = "Capital-allocation math engine: KKT waterfilling and Leland no-transaction bands."
+description = "Where to put each contribution and when to rebalance: KKT waterfilling, Leland bands and validated data contracts."
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26"]
+dependencies = ["numpy>=1.26", "pydantic>=2.7"]
+
+[project.scripts]
+aquifer = "aquifer.cli:main"
 
 [project.optional-dependencies]
 test = ["pytest>=8"]
@@ -24,3 +27,6 @@ pythonpath = ["src"]
 addopts = "-ra --strict-markers"
 # Any numpy RuntimeWarning (division by zero, overflow, NaN) is a test failure.
 filterwarnings = ["error"]
+
+[tool.mypy]
+plugins = ["pydantic.mypy"]

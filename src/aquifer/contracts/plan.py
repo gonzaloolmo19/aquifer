@@ -1,0 +1,177 @@
+"""The plan: what the investor wants to hold and how to rebalance it.
+
+Written by hand, usually as TOML (see ``docs/DATA.md``). It changes rarely.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping
+from typing import Annotated, Any, Final, Literal
+
+from pydantic import Field, model_validator
+
+from aquifer.contracts.common import Contract, Currency, Isin
+from aquifer.engine.leland import DEFAULT_TRACKING_AVERSION
+from aquifer.engine.rebalance import RebalanceConfig
+from aquifer.portfolio import Asset, Portfolio
+
+__all__ = ["DEFAULT_FUND_GROUP", "AssetKind", "AssetSpec", "Contribution", "Plan", "Policy"]
+
+#: Transfer group of a fund that does not name one.
+DEFAULT_FUND_GROUP: Final = "funds"
+
+#: Tolerance on the sum of target weights.
+_TARGET_SUM_TOL: Final = 1e-9
+
+AssetKind = Literal["fund", "etf"]
+
+
+class AssetSpec(Contract):
+    """One asset of the plan.
+
+    Attributes:
+        isin: Identifier, also used as the asset id everywhere else.
+        name: Human-readable name.
+        kind: ``"fund"`` (mutual fund) or ``"etf"`` (listed fund).
+        target_weight: Strategic weight in [0, 1].
+        cost: One-way proportional cost of trading the asset itself:
+            commission plus half the bid-ask spread. Usually 0 for a Spanish
+            index fund and half the spread for an ETF.
+        transfer_group: Funds with the same group can transfer money between
+            each other without tax (art. 94.1.a LIRPF). Defaults to
+            ``"funds"``. ETFs are excluded from that regime and cannot have one.
+    """
+
+    isin: Isin
+    name: str = ""
+    kind: AssetKind
+    target_weight: float = Field(ge=0.0, le=1.0)
+    cost: float = Field(default=0.0, ge=0.0)
+    transfer_group: Annotated[str, Field(min_length=1)] | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _default_group(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("kind") == "fund":
+            if data.get("transfer_group") is None:
+                return {**data, "transfer_group": DEFAULT_FUND_GROUP}
+        return data
+
+    @model_validator(mode="after")
+    def _etf_has_no_group(self) -> AssetSpec:
+        if self.kind == "etf" and self.transfer_group is not None:
+            raise ValueError(
+                "an ETF cannot be in a transfer group: ETFs are excluded from tax-free "
+                "fund transfers (art. 94.1.a LIRPF)"
+            )
+        return self
+
+
+class Policy(Contract):
+    """Rebalancing policy; see :class:`~aquifer.engine.rebalance.RebalanceConfig`.
+
+    Attributes:
+        allow_sales: Allow in-group fund transfers when the contribution does not
+            repair a band.
+        tracking_aversion: Leland's λ, the price of tracking-error variance.
+        fixed_cost: Fixed cost per rebalancing event, in EUR (1–5 recommended).
+        transfer_cost: Cost per EUR moved between funds: the expected return lost
+            while it is out of the market, about μ · days / 252.
+        buffer_ratio: Optional manual κ = u/U; ``None`` derives it from the costs.
+        max_price_age_days: A price older than this, at the valuation date,
+            raises a warning.
+    """
+
+    allow_sales: bool = True
+    tracking_aversion: float = Field(default=DEFAULT_TRACKING_AVERSION, gt=0.0)
+    fixed_cost: float = Field(default=0.0, ge=0.0)
+    transfer_cost: float = Field(default=0.0, ge=0.0)
+    buffer_ratio: float | None = Field(default=None, ge=0.0, le=1.0)
+    max_price_age_days: int = Field(default=7, ge=0)
+
+    def to_config(self) -> RebalanceConfig:
+        """The engine configuration for this policy."""
+        return RebalanceConfig(
+            allow_sales=self.allow_sales,
+            tracking_aversion=self.tracking_aversion,
+            fixed_cost=self.fixed_cost,
+            transfer_cost=self.transfer_cost,
+            buffer_ratio=self.buffer_ratio,
+        )
+
+
+class Contribution(Contract):
+    """The usual periodic contribution.
+
+    Attributes:
+        amount: EUR per contribution; the default cash inflow of a recommendation.
+        day_of_month: Day it is usually made, for reminders (1–28).
+    """
+
+    amount: float = Field(ge=0.0)
+    day_of_month: int | None = Field(default=None, ge=1, le=28)
+
+
+class Plan(Contract):
+    """The whole plan.
+
+    Attributes:
+        schema_version: Format version; must be 1.
+        currency: Base currency; only ``"EUR"`` for now (KNOWN_ISSUES M14).
+        policy: Rebalancing policy.
+        contribution: Usual periodic contribution, if any.
+        assets: The assets; their target weights sum to 1.
+    """
+
+    schema_version: Literal[1]
+    currency: Currency = "EUR"
+    policy: Policy = Field(default_factory=Policy)
+    contribution: Contribution | None = None
+    assets: tuple[AssetSpec, ...] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Plan:
+        seen: set[str] = set()
+        for spec in self.assets:
+            if spec.isin in seen:
+                raise ValueError(f"ISIN {spec.isin} appears more than once")
+            seen.add(spec.isin)
+        total = math.fsum(spec.target_weight for spec in self.assets)
+        if abs(total - 1.0) > _TARGET_SUM_TOL:
+            raise ValueError(f"target weights must sum to 1; they sum to {total!r}")
+        return self
+
+    @property
+    def isins(self) -> tuple[str, ...]:
+        return tuple(spec.isin for spec in self.assets)
+
+    def asset(self, isin: str) -> AssetSpec:
+        """The asset with this ISIN (``KeyError`` if absent)."""
+        for spec in self.assets:
+            if spec.isin == isin:
+                return spec
+        raise KeyError(isin)
+
+    def to_portfolio(self, values: Mapping[str, float]) -> Portfolio:
+        """Engine portfolio with these EUR values (missing ISINs are worth 0).
+
+        ETFs are passed as locked assets: the engine does not sell them yet
+        (KNOWN_ISSUES R19).
+        """
+        unknown = set(values) - set(self.isins)
+        if unknown:
+            raise KeyError(f"values for ISINs not in the plan: {sorted(unknown)}")
+        return Portfolio(
+            tuple(
+                Asset(
+                    spec.isin,
+                    spec.target_weight,
+                    float(values.get(spec.isin, 0.0)),
+                    spec.cost,
+                    spec.transfer_group,
+                    spec.name,
+                )
+                for spec in self.assets
+            )
+        )
