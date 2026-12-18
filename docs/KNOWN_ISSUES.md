@@ -299,6 +299,39 @@ in place.
   `fixed_cost` (1–5 EUR; see M11 and `docs/RESEARCH.md`). Use about 0 for instant
   same-manager switches (M13).
 
+### R23 — Bands assume unpredictable returns; a trend-following shield is sold early · Medium · Open
+- **Where:** every band (`impulse_band`, Leland) and the transfer decision.
+- **Problem:** The band theory assumes returns that cannot be predicted (a random walk).
+  Trend-following returns persist for months, and crises tend to unfold gradually: time-series
+  momentum (Moskowitz, Ooi & Pedersen 2012), and trend did well in 8 of the 10 largest crises
+  of a century (Hurst, Ooi & Pedersen 2017).
+  - With a crisis shield, such as a managed-futures fund, the engine transfers the shield's
+    gains into equity as soon as the shield crosses its band. That is early in a falling
+    market, and it cuts the shield while its trend still runs.
+  - Without a `fixed_cost` the band is narrow, so this happens as several small transfers,
+    each out of the market at peak volatility.
+- **Correlations:** the simulation of `docs/RESEARCH.md` only had positively correlated
+  assets. Per-asset boxes with a hedge that is negatively correlated in crises are untested
+  (see also the Liu 2004 limitation in `rebalance.py`).
+- **Example (2026-12-18):** 55 % MSCI World fund, 15 % small cap value ETF, 15 % momentum ETF,
+  15 % trend fund. With 50,000 EUR, `transfer_cost` 0.0008 and `fixed_cost` 2 EUR:
+  - equity −10 % and trend +5 %: no transfer;
+  - equity −30 % and trend +20 %: the shield is at 22.9 % against a band of 19.6 %, and
+    2,894 EUR move from it to the World fund.
+- **Literature:** Rattray, Granger, Harvey & Van Hemert (2020) describe two remedies for the
+  drawdowns that rebalancing deepens:
+  - hold a trend allocation;
+  - delay rebalancing while the 12-month equity trend is negative.
+
+  The remedies partly substitute for each other, and the gain is mainly in drawdowns, not in
+  return.
+- **Options:**
+  - a wider band for the shield (a per-asset band multiplier);
+  - a trend gate, which needs price history (Phase 3).
+
+  Measure them by simulation before building either. A trend gate can lose in V-shaped
+  recoveries such as 2020.
+
 ---
 
 ## B. Modelling and API limitations
