@@ -262,6 +262,35 @@ in place.
   - Tests: `test_residual_violation_is_minimal` and two closed-form cases in
     `tests/test_groups.py`.
 
+### R22 — Out-of-market days of a fund transfer are priced as a proportional cost · Low · By design
+- **Where:** `transfer_cost` (proportional), used for the bands and the transfer decision.
+- **Problem:** A Spanish traspaso charges no commission, but the money is out of the market
+  for d business days (τ = d/252). Compared with an instant trade of size δ (fraction of
+  wealth), that delay has two parts:
+  1. **Lost expected return**, about μ·τ·δ. This is linear in δ, so it acts as a proportional
+     cost and justifies a no-trade band (Leland 1999; Davis & Norman 1990).
+  2. **Zero-mean noise** of the destination over τ. In the engine's tracking objective it
+     costs λ·σ²·τ·δ². This is quadratic in δ, and quadratic costs alone give partial trading
+     with no band (Gârleanu & Pedersen 2013; Dybvig & Pezzo 2019).
+
+  The engine models only part 1, through `transfer_cost`. Part 2 is ignored.
+- **Size (μ = 5 %, σ = 16 %, λ = 1.5, d = 4, δ = 5 %):**
+  - part 1: about 8 bp per EUR transferred;
+  - part 2: about 0.3 bp per EUR, roughly 25 times smaller.
+
+  Compared with not trading at all, part 2 is smaller still, because the portfolio was
+  already underweight the destination before the transfer.
+- **Literature:** execution delay in impulse control is formalised by Øksendal & Sulem (2008)
+  and Bruder & Pham (2009). No closed-form portfolio band under delay is known to us, so this
+  decomposition is our own approximation.
+- **Caveat:** if the target were the investor's own mean-variance optimum, the envelope theorem
+  would offset part 1 to first order, leaving only part 2. Under Leland's exogenous target,
+  lost drift is an expected loss of wealth, so pricing it as a cost is the conservative
+  reading.
+- **Guidance:** set `transfer_cost ≈ μ_dest · d / 252`, about 0.0005–0.001, and keep a small
+  `fixed_cost` (1–5 EUR; see M11 and `docs/RESEARCH.md`). Use about 0 for instant
+  same-manager switches (M13).
+
 ---
 
 ## B. Modelling and API limitations

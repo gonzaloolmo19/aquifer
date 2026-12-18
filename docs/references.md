@@ -152,6 +152,19 @@ checked against the original.
 - **Sun, W. et al. (2006).** Optimal rebalancing for institutional portfolios. *Journal of
   Portfolio Management* 32(2), 33–43. Dynamic programming against calendar and 5 % bands.
   *Skimmed* — https://people.csail.mit.edu/fan/papers/JPM_Winter2006_opt_rebalancing.pdf
+- **Gârleanu, N. & Pedersen, L. H. (2013).** Dynamic trading with predictable returns and
+  transaction costs. *Journal of Finance* 68(6), 2309–2340. Quadratic costs lead to trading
+  part of the way toward an aim portfolio on every date, with no no-trade region. Used in
+  KNOWN_ISSUES R22 to argue that the risk part of out-of-market days does not create a band.
+  *Searched* — https://w4.stern.nyu.edu/facdir/lpederse/papers/DynamicTrading.pdf
+- **Øksendal, B. & Sulem, A. (2008).** Optimal stochastic impulse control with delayed reaction.
+  *Applied Mathematics and Optimization* 58, 243–255. **Bruder, B. & Pham, H. (2009).** Impulse
+  control problem on finite horizon with execution delay. *Stochastic Processes and their
+  Applications* 119(5), 1436–1469. These papers formalise impulse control with execution delay.
+  Neither gives a portfolio band. They are the closest theory to a fund transfer that is out of
+  the market for days (R22). *Searched* —
+  https://link.springer.com/article/10.1007/s00245-007-9034-5 ·
+  https://arxiv.org/abs/math/0703769
 
 ## 4. Cash flows and the order of actions
 
