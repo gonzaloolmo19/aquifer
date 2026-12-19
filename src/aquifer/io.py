@@ -1,6 +1,6 @@
 """Reading and writing the files of ``docs/DATA.md``. The only module that touches disk.
 
-* Plan: TOML (:func:`load_plan`).
+* Plan: TOML (:func:`load_plan`). Notifier settings: TOML (:func:`load_config`).
 * Operations log and prices: CSV with a header row (:func:`load_ledger`,
   :func:`load_prices`). Blank lines and lines starting with ``#`` are skipped,
   so the files can carry comments. Empty cells mean "not given".
@@ -8,7 +8,8 @@
   atomic replace). The operations log is only ever appended to, or has its last
   row removed, the same way and under a lock (:func:`append_operation`,
   :func:`remove_last_operation`).
-* Recommendation: JSON (:func:`save_recommendation`).
+* Recommendation: JSON (:func:`save_recommendation`). The bot's memory: JSON
+  (:func:`load_state`, :func:`save_state`).
 * JSON Schemas of every contract (:func:`export_schemas`).
 
 Every loader validates the whole file and raises :class:`InputError` with
@@ -33,6 +34,7 @@ from typing import Any, Final, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from aquifer.contracts.config import Config
 from aquifer.contracts.ledger import Operation
 from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
@@ -48,13 +50,16 @@ __all__ = [
     "append_operation",
     "export_schemas",
     "files_digest",
+    "load_config",
     "load_ledger",
     "load_plan",
     "load_prices",
     "load_recommendation",
+    "load_state",
     "remove_last_operation",
     "save_prices",
     "save_recommendation",
+    "save_state",
 ]
 
 #: Columns of the operations log; the first four are required.
@@ -103,6 +108,21 @@ def load_plan(path: Path) -> Plan:
         raise InputError([f"{path.name}: not valid TOML: {err}"]) from None
     try:
         return Plan.model_validate(data)
+    except ValidationError as err:
+        raise InputError(_errors(path.name, err)) from None
+
+
+def load_config(path: Path) -> Config:
+    """Read the notifier settings (TOML); a missing file gives the defaults."""
+    if not path.exists():
+        return Config()
+    try:
+        with path.open("rb") as fh:
+            data = tomllib.load(fh)
+    except tomllib.TOMLDecodeError as err:
+        raise InputError([f"{path.name}: not valid TOML: {err}"]) from None
+    try:
+        return Config.model_validate(data)
     except ValidationError as err:
         raise InputError(_errors(path.name, err)) from None
 
@@ -246,19 +266,51 @@ def _replace_text(path: Path, text: str) -> Path | None:
     return backup
 
 
-def _operation_row(op: Operation) -> str:
-    cells = [
-        op.date.isoformat(),
-        op.kind,
-        op.isin,
-        repr(op.units),
-        repr(op.amount) if op.amount is not None else "",
-        op.counterparty or "",
-        op.note,
-    ]
+def _operation_cells(op: Operation) -> dict[str, str]:
+    return {
+        "date": op.date.isoformat(),
+        "kind": op.kind,
+        "isin": op.isin,
+        "units": repr(op.units),
+        "amount": repr(op.amount) if op.amount is not None else "",
+        "counterparty": op.counterparty or "",
+        "note": op.note,
+    }
+
+
+def _csv_line(cells: Sequence[str]) -> str:
     out = _io.StringIO()
     csv.writer(out, lineterminator="\n").writerow(cells)
     return out.getvalue()
+
+
+def _with_operation(text: str, op: Operation) -> str:
+    """The log's text with ``op`` appended, in the column order of its header.
+
+    A header written by hand may hold only some columns, in any order. Columns
+    the new row needs are added at the end of the header; older rows, shorter,
+    stay valid.
+    """
+    cells = _operation_cells(op)
+    if not text.strip():
+        return ",".join(LEDGER_COLUMNS) + "\n" + _csv_line(list(cells.values()))
+    lines = text.splitlines(keepends=True)
+    reader = csv.reader(_io.StringIO(text))
+    header: list[str] = []
+    for row in reader:
+        if any(c.strip() for c in row) and not row[0].lstrip().startswith("#"):
+            header = [c.strip().lower().lstrip("\ufeff") for c in row]
+            break
+    at = reader.line_num - 1
+    extra = [c for c in LEDGER_COLUMNS if c not in header and cells[c]]
+    if extra:
+        ending = "\n" if lines[at].endswith("\n") else ""
+        lines[at] = lines[at].rstrip("\r\n") + "," + ",".join(extra) + ending
+        header += extra
+    body = "".join(lines)
+    if not body.endswith("\n"):
+        body += "\n"
+    return body + _csv_line([cells.get(c, "") for c in header])
 
 
 def append_operation(op: Operation, path: Path, expected_digest: str | None = None) -> Path | None:
@@ -266,7 +318,8 @@ def append_operation(op: Operation, path: Path, expected_digest: str | None = No
 
     Args:
         op: The operation, already checked (:func:`aquifer.bookkeeping.preview`).
-        path: The operations log; created with its header if missing.
+        path: The operations log; created with its header if missing. The row
+            follows the file's own column order.
         expected_digest: :func:`file_digest` of the log when the operation was
             checked. If the file changed since, nothing is written.
 
@@ -277,11 +330,7 @@ def append_operation(op: Operation, path: Path, expected_digest: str | None = No
         if expected_digest is not None and file_digest(path) != expected_digest:
             raise LedgerChangedError([f"{path.name} changed since the preview; run again"])
         text = path.read_text(encoding="utf-8") if path.exists() else ""
-        if not text.strip():
-            text = ",".join(LEDGER_COLUMNS) + "\n"
-        elif not text.endswith("\n"):
-            text += "\n"
-        return _replace_text(path, text + _operation_row(op))
+        return _replace_text(path, _with_operation(text, op))
 
 
 def remove_last_operation(
@@ -307,6 +356,25 @@ def remove_last_operation(
         return ledger.operations[-1], backup
 
 
+def load_state(path: Path) -> dict[str, Any]:
+    """The bot's memory; empty if the file is missing or unreadable."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_state(state: dict[str, Any], path: Path) -> None:
+    """Write the bot's memory atomically (no backup: it is rewritten often)."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8") as fh:
+        json.dump(state, fh, indent=1, sort_keys=True)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+
+
 def save_recommendation(rec: Recommendation, path: Path) -> None:
     """Write a recommendation as JSON."""
     path.write_text(rec.model_dump_json(indent=2) + "\n", encoding="utf-8")
@@ -329,6 +397,7 @@ def export_schemas(directory: Path) -> list[Path]:
         ("operation", Operation),
         ("price", PriceQuote),
         ("recommendation", Recommendation),
+        ("config", Config),
     ):
         path = directory / f"{name}.schema.json"
         schema = model.model_json_schema()

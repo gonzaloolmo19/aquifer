@@ -1,0 +1,17 @@
+# The aquifer Telegram bot as a systemd user service. See docs/BOT.md.
+#   cp aquifer-bot.service ~/.config/systemd/user/
+#   systemctl --user enable --now aquifer-bot
+[Unit]
+Description=aquifer Telegram bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# AQUIFER_TELEGRAM_TOKEN=... (chmod 600). Add AQUIFER_HOME=... for another data folder.
+EnvironmentFile=%h/.config/aquifer/bot.env
+ExecStart=%h/.local/bin/aquifer bot
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

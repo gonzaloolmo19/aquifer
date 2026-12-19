@@ -1,6 +1,6 @@
 # Data files and contracts (Phases 2 and 3)
 
-aquifer keeps four kinds of data apart. Each has one format, one validated model in
+aquifer keeps five kinds of data apart. Each has one format, one validated model in
 `aquifer.contracts`, and a JSON Schema (`aquifer schema --out DIR`).
 
 | Data | File | Changes | Written by | Model |
@@ -9,6 +9,10 @@ aquifer keeps four kinds of data apart. Each has one format, one validated model
 | Operations log | `ledger.csv` | On every operation | `aquifer buy`/`sell`/`transfer`, or the investor | `Operation` |
 | Prices | `prices.csv` | Each run of `aquifer fetch` | `aquifer fetch` (Phase 3), or the investor | `PriceQuote` |
 | Recommendation | JSON | Each run | aquifer | `Recommendation` |
+| Reminder and bot settings | `config.toml` | Rarely | The investor | `Config` ([`BOT.md`](BOT.md)) |
+
+The bot also keeps `bot_state.json` (the last update read and the last run of each job). It
+is its memory, not data: deleting it is harmless.
 
 Holdings are **not** a file. Units, lots, cost basis and money in transit are derived from
 the operations log, so they can never disagree with it.

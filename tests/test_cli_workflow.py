@@ -108,7 +108,8 @@ def test_home_comes_from_the_flag_then_the_environment_then_the_default(
 def test_init_creates_the_folder_once(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     root = tmp_path / "new"
     assert main(["init", "--home", str(root)]) == 0
-    assert sorted(p.name for p in root.iterdir()) == ["ledger.csv", "plan.toml", "prices.csv"]
+    assert sorted(p.name for p in root.iterdir()) == [
+        "config.toml", "ledger.csv", "plan.toml", "prices.csv"]
     assert load_ledger(root / "ledger.csv").operations == ()
     assert main(["init", "--home", str(root)]) == 2
     assert "already exists" in capsys.readouterr().err
@@ -329,3 +330,19 @@ def test_preview_warns_about_repeats_and_old_dates() -> None:
         preview(Plan.model_validate(plan_with()), [], prices, trend, day)
     with pytest.raises(OperationError, match="needs a counterparty"):
         make_operation(plan, "transfer_out", "world", 1, 60, day)
+
+
+def test_appending_follows_a_hand_written_header(tmp_path: Path) -> None:
+    log = tmp_path / "ledger.csv"
+    log.write_text(f"# mine\nisin,amount,date,kind,units\n{WORLD},600,2025-01-10,buy,10\n")
+    plan = Plan.model_validate(tomllib.loads(PLAN))
+    buy = make_operation(plan, "buy", "world", 2.0, 130.0, dt.date(2025, 2, 1))
+    append_operation(buy, log)
+    out = make_operation(plan, "transfer_out", "world", 1.0, 60.0, dt.date(2025, 3, 1),
+                         counterparty="trend", note="rebalance, March")
+    append_operation(out, log)
+    lines = log.read_text().splitlines()
+    assert lines[1] == "isin,amount,date,kind,units,counterparty,note"
+    assert lines[3] == f"{WORLD},130.0,2025-02-01,buy,2.0"
+    assert lines[4] == f'{WORLD},60.0,2025-03-01,transfer_out,1.0,{TREND},"rebalance, March"'
+    assert load_ledger(log).operations[1:] == (buy, out)

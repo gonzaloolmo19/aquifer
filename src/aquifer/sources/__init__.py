@@ -20,6 +20,7 @@ from aquifer.sources.update import (
     PriceUpdate,
     default_sources,
     update_prices,
+    with_jumps_accepted,
 )
 
 __all__ = [
@@ -31,4 +32,5 @@ __all__ = [
     "default_sources",
     "http_get",
     "update_prices",
+    "with_jumps_accepted",
 ]

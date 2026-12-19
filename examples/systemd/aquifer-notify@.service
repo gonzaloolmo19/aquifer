@@ -1,0 +1,11 @@
+# One aquifer task: aquifer-notify@recommend or aquifer-notify@check. See docs/BOT.md.
+# Started by aquifer-recommend.timer and aquifer-check.timer.
+[Unit]
+Description=aquifer notify %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/aquifer/bot.env
+ExecStart=%h/.local/bin/aquifer notify %i

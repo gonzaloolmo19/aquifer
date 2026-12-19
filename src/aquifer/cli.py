@@ -13,6 +13,9 @@ Data commands work on a data folder (``--home``, ``$AQUIFER_HOME`` or
 * ``undo``: remove the last recorded operation.
 * ``history``: the last operations.
 * ``holdings``: lots and cost basis. ``schema``: JSON Schemas of the formats.
+* ``notify recommend|check``: run a scheduled task once and send the message to
+  Telegram (or print it with ``--stdout``), for cron, systemd timers or agents.
+* ``bot``: the Telegram bot, with its own schedule; ``bot setup`` finds your chat id.
 
 Exit codes: 0 success; 1 nothing done (cancelled), or ``fetch`` needs a look
 (an asset could not be priced, or its new price was held back); 2 invalid input
@@ -23,12 +26,19 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import logging
+import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from aquifer.advice import format_recommendation, format_status, recommend
 from aquifer.bookkeeping import OperationError, Preview, make_operation, pending_source, preview
+from aquifer.bot.app import Bot, discover_chats
+from aquifer.bot.render import render_report
+from aquifer.bot.telegram import Telegram, TelegramError
+from aquifer.bot.telegram import http_post as telegram_post
+from aquifer.contracts.config import Config
 from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import Plan
 from aquifer.holdings import LedgerError, replay
@@ -38,6 +48,7 @@ from aquifer.io import (
     export_schemas,
     file_digest,
     files_digest,
+    load_config,
     load_ledger,
     load_plan,
     load_prices,
@@ -46,6 +57,7 @@ from aquifer.io import (
     save_recommendation,
 )
 from aquifer.sources import DEFAULT_MAX_JUMP, Getter, PriceUpdate, http_get, update_prices
+from aquifer.tasks import run_task
 from aquifer.workspace import Workspace, init_workspace, resolve_home
 
 __all__ = ["format_update", "main"]
@@ -166,6 +178,26 @@ def _parser() -> argparse.ArgumentParser:
                           help="lots, cost basis and transfers in transit")
     hold.add_argument("--as-of", type=_date, default=None, help="date (default: everything)")
 
+    notify = sub.add_parser("notify", parents=[_files()],
+                            help="run a scheduled task once and send its message")
+    notify.add_argument("task", choices=["recommend", "check"],
+                        help="recommend: the contribution orders; check: speaks only if "
+                             "something needs attention")
+    notify.add_argument("--stdout", action="store_true",
+                        help="print the message instead of sending it to Telegram")
+    notify.add_argument("--no-fetch", action="store_true", help="use the stored prices")
+    notify.add_argument("--always", action="store_true",
+                        help="check: send the message even if nothing needs attention")
+    notify.add_argument("--lang", choices=["en", "es"], default=None,
+                        help="language of the message (default: config.toml, else en)")
+
+    bot = sub.add_parser("bot", parents=[_files()], help="run the Telegram bot")
+    bot.add_argument("action", nargs="?", choices=["run", "setup"], default="run",
+                     help="run (default), or setup: show the chat id of whoever writes to "
+                          "the bot")
+    bot.add_argument("--wait", type=int, default=120,
+                     help="setup: seconds to wait for a message (default 120)")
+
     schema = sub.add_parser("schema", help="write the JSON Schemas of every file format")
     schema.add_argument("--out", type=Path, required=True, help="output directory")
     return parser
@@ -264,6 +296,71 @@ def format_update(result: PriceUpdate) -> str:
     return "\n".join(rows)
 
 
+def _token(config: Config) -> str:
+    name = config.telegram.token_env
+    token = os.environ.get(name, "").strip()
+    if not token:
+        raise InputError([f"no Telegram bot token: put the one @BotFather gave you in the "
+                          f"environment variable {name}"])
+    return token
+
+
+def _chats(config: Config) -> tuple[int, ...]:
+    if not config.telegram.chat_ids:
+        raise InputError(["config.toml: [telegram] chat_ids is empty; "
+                          "`aquifer bot setup` shows your chat id"])
+    return config.telegram.chat_ids
+
+
+def _notify(args: argparse.Namespace, get: Getter | None = None) -> int:
+    ws = _workspace(args)
+    config = load_config(ws.config)
+    _require(ws.plan, "plan")
+    _require(ws.ledger, "operations log")
+    if not args.stdout:
+        api = Telegram(_token(config), post=telegram_post)
+        chats = _chats(config)
+    fetcher = None if args.no_fetch else (get if get is not None else http_get)
+    report = run_task(args.task, ws, config.now().date(), fetcher, pause=FETCH_PAUSE)
+    if args.task == "check" and not report.needs_attention and not args.always:
+        return 0
+    text = render_report(args.lang or config.telegram.language, report)
+    if args.stdout:
+        print(text)
+    else:
+        for chat in chats:
+            api.send(chat, text)
+    return 0
+
+
+def _bot(args: argparse.Namespace) -> int:
+    ws = _workspace(args)
+    config = load_config(ws.config)
+    api = Telegram(_token(config), post=telegram_post)
+    if args.action == "setup":
+        print(f"Send any message to your bot from Telegram; waiting up to {args.wait} s...")
+        found = discover_chats(api, args.wait, config.telegram.language)
+        if not found:
+            print("No message arrived.")
+            return 1
+        for chat_id, name in found:
+            print(f"  chat id {chat_id}  {name}")
+        ids = ", ".join(str(c) for c, _ in found)
+        print(f"\nAdd to {ws.config}:\n\n[telegram]\nchat_ids = [{ids}]")
+        return 0
+    _require(ws.plan, "plan")
+    _require(ws.ledger, "operations log")
+    _chats(config)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    bot = Bot(ws, config, api, http_get, config.now, pause=FETCH_PAUSE)
+    print(f"aquifer bot running on {ws.home}; Ctrl+C stops it.", flush=True)
+    try:
+        bot.run()
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    return 0
+
+
 #: Asks a yes/no question; replaced in tests.
 Ask = Callable[[str], bool]
 
@@ -319,13 +416,7 @@ def format_preview(plan: Plan, pv: Preview) -> str:
 
 def _named(plan: Plan | None, text: str) -> str:
     """Replace the plan's ISINs in a message by their alias or name."""
-    if plan is None:
-        return text
-    for spec in plan.assets:
-        label = plan.label(spec.isin)
-        if label != spec.isin:
-            text = text.replace(spec.isin, label)
-    return text
+    return text if plan is None else plan.named(text)
 
 
 def _resolve(plan: Plan, ref: str) -> str:
@@ -462,6 +553,10 @@ def main(argv: Sequence[str] | None = None, ask: Ask = _ask) -> int:
             return _history(args)
         if args.command == "holdings":
             return _holdings(args)
+        if args.command == "notify":
+            return _notify(args)
+        if args.command == "bot":
+            return _bot(args)
         for path in export_schemas(args.out):
             print(path)
         return 0
@@ -470,7 +565,7 @@ def main(argv: Sequence[str] | None = None, ask: Ask = _ask) -> int:
         for line in str(err).splitlines():
             print(f"  {line}", file=sys.stderr)
         return 2
-    except OSError as err:
+    except (OSError, TelegramError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
 

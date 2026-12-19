@@ -1,5 +1,8 @@
 """Where the data lives: one folder with ``plan.toml``, ``ledger.csv`` and ``prices.csv``.
 
+The same folder holds the optional ``config.toml`` of the notifier and the bot
+(:mod:`aquifer.contracts.config`) and ``bot_state.json``, the bot's memory.
+
 The folder is, in order of precedence:
 
 1. ``--home DIR`` on the command line;
@@ -27,6 +30,8 @@ DEFAULT_HOME: Final = Path("~/.aquifer")
 PLAN_FILE: Final = "plan.toml"
 LEDGER_FILE: Final = "ledger.csv"
 PRICES_FILE: Final = "prices.csv"
+CONFIG_FILE: Final = "config.toml"
+STATE_FILE: Final = "bot_state.json"
 
 
 def resolve_home(explicit: Path | None = None) -> Path:
@@ -39,12 +44,20 @@ def resolve_home(explicit: Path | None = None) -> Path:
 
 @dataclass(frozen=True, slots=True)
 class Workspace:
-    """The three data files."""
+    """The three data files, and where the notifier keeps its settings and state."""
 
     home: Path
     plan: Path
     ledger: Path
     prices: Path
+
+    @property
+    def config(self) -> Path:
+        return self.home / CONFIG_FILE
+
+    @property
+    def state(self) -> Path:
+        return self.home / STATE_FILE
 
     @classmethod
     def locate(
@@ -107,14 +120,40 @@ PRICES_TEMPLATE: Final = (
 )
 
 
+CONFIG_TEMPLATE: Final = """\
+# Settings of `aquifer bot` and `aquifer notify` (docs/BOT.md). All optional.
+# timezone = "Europe/Madrid"       # default: the computer's
+
+[telegram]
+# The bot token goes in the environment variable AQUIFER_TELEGRAM_TOKEN, never here.
+chat_ids = []                      # `aquifer bot setup` shows yours
+language = "en"                    # "en" or "es"
+
+# The schedule. Without [[jobs]] blocks these two run:
+#
+# [[jobs]]
+# task = "recommend"               # the contribution orders
+# every = "month"                  # "day", "week" or "month"
+# # on = 1                         # day 1-28; default: the plan's day_of_month
+# at = "09:00"
+#
+# [[jobs]]
+# task = "check"                   # writes only if something needs attention
+# every = "week"
+# on = "mon"                       # "mon".."sun"
+# at = "09:00"
+"""
+
+
 def init_workspace(home: Path) -> list[Path]:
-    """Create the data folder with a plan template and empty log and prices.
+    """Create the data folder: plan and settings templates, empty log and prices.
 
     Raises:
         FileExistsError: One of the files already exists; nothing is written.
     """
     ws = Workspace.locate(home)
-    files = {ws.plan: PLAN_TEMPLATE, ws.ledger: LEDGER_TEMPLATE, ws.prices: PRICES_TEMPLATE}
+    files = {ws.plan: PLAN_TEMPLATE, ws.ledger: LEDGER_TEMPLATE, ws.prices: PRICES_TEMPLATE,
+             ws.config: CONFIG_TEMPLATE}
     existing = [p for p in files if p.exists()]
     if existing:
         raise FileExistsError(f"{existing[0]} already exists; nothing was written")

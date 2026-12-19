@@ -5,6 +5,9 @@ Everything works on one **data folder** holding three files:
 - `ledger.csv`: every operation, appended as it happens;
 - `prices.csv`: the latest prices.
 
+`config.toml`, also there, holds the settings of the reminders and the Telegram bot
+([`BOT.md`](BOT.md)).
+
 The formats are in [`DATA.md`](DATA.md).
 
 The folder is, in order of precedence:
@@ -52,6 +55,8 @@ aquifer buy scv 12.5 1040     # record what you executed: units, then EUR paid w
 | `history [-n N]` | The last N operations |
 | `holdings` | Lots with acquisition date and cost |
 | `schema --out DIR` | JSON Schemas of the file formats |
+| `notify recommend\|check` | Run a scheduled task once and send its message to Telegram, or print it with `--stdout` ([`BOT.md`](BOT.md)) |
+| `bot` | The Telegram bot, with its own schedule; `bot setup` finds your chat id ([`BOT.md`](BOT.md)) |
 
 Recording commands accept `--date YYYY-MM-DD` (default today) and `--note TEXT`.
 

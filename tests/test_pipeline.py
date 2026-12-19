@@ -232,7 +232,7 @@ def test_ledger_replay_errors_point_at_the_line(tmp_path: Path) -> None:
 def test_schemas_and_digest(tmp_path: Path) -> None:
     paths = export_schemas(tmp_path / "schemas")
     assert sorted(p.name for p in paths) == [
-        "operation.schema.json", "plan.schema.json", "price.schema.json", "recommendation.schema.json"
+        "config.schema.json", "operation.schema.json", "plan.schema.json", "price.schema.json", "recommendation.schema.json"
     ]
     assert json.loads(paths[0].read_text())["title"] == "Plan"
     a = files_digest([EXAMPLES / "plan.toml"])
@@ -263,7 +263,7 @@ def test_cli_holdings(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_cli_schema(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["schema", "--out", str(tmp_path)]) == 0
-    assert len(capsys.readouterr().out.splitlines()) == 4
+    assert len(capsys.readouterr().out.splitlines()) == 5
 
 
 def test_cli_reports_input_errors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

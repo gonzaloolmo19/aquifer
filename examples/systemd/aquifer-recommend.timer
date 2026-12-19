@@ -1,0 +1,12 @@
+# The contribution reminder, monthly on day 1 at 09:00. Persistent: runs at the next boot
+# if the computer was off. systemctl --user enable --now aquifer-recommend.timer
+[Unit]
+Description=aquifer monthly recommendation
+
+[Timer]
+OnCalendar=*-*-01 09:00
+Persistent=true
+Unit=aquifer-notify@recommend.service
+
+[Install]
+WantedBy=timers.target

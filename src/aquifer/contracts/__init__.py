@@ -4,12 +4,14 @@
 * :class:`Operation`: one row of the operations log (CSV).
 * :class:`PriceQuote`: one price per asset and date (CSV).
 * :class:`Recommendation`: the decision, for people and for the notifier (JSON).
+* :class:`Config`: settings of the reminders and the Telegram bot (TOML).
 
 The formats are described in ``docs/DATA.md``. The engine (:mod:`aquifer.engine`)
 does not depend on this package.
 """
 
 from aquifer.contracts.common import SCHEMA_VERSION, Currency, Isin
+from aquifer.contracts.config import DEFAULT_JOBS, Config, Job, Language, TelegramConfig
 from aquifer.contracts.isin import isin_check_digit, validate_isin
 from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import (
@@ -31,14 +33,18 @@ from aquifer.contracts.recommendation import (
 
 __all__ = [
     "DEFAULT_FUND_GROUP",
+    "DEFAULT_JOBS",
     "SCHEMA_VERSION",
     "AssetKind",
     "AssetSpec",
     "AssetStatus",
+    "Config",
     "Contribution",
     "Currency",
     "DriftAlert",
     "Isin",
+    "Job",
+    "Language",
     "Operation",
     "OperationKind",
     "OrderAdvice",
@@ -47,6 +53,7 @@ __all__ = [
     "PriceQuote",
     "Recommendation",
     "TaxableSale",
+    "TelegramConfig",
     "isin_check_digit",
     "validate_isin",
 ]

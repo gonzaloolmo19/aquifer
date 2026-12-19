@@ -30,7 +30,14 @@ from aquifer.sources import ft, justetf, yahoo
 from aquifer.sources.http import Getter, SourceError
 from aquifer.valuation import latest_prices
 
-__all__ = ["DEFAULT_MAX_JUMP", "PriceChange", "PriceUpdate", "default_sources", "update_prices"]
+__all__ = [
+    "DEFAULT_MAX_JUMP",
+    "PriceChange",
+    "PriceUpdate",
+    "default_sources",
+    "update_prices",
+    "with_jumps_accepted",
+]
 
 #: Largest accepted move against the stored price without confirmation.
 DEFAULT_MAX_JUMP: Final = 0.15
@@ -97,6 +104,31 @@ class PriceUpdate:
     @property
     def kept(self) -> tuple[PriceChange, ...]:
         return tuple(c for c in self.changes if c.status == "kept")
+
+    @property
+    def jumps(self) -> tuple[PriceQuote, ...]:
+        """New prices held back only for moving too much (not for being older)."""
+        return tuple(
+            c.new for c in self.kept
+            if c.new is not None and (c.old is None or c.new.date >= c.old.date)
+        )
+
+
+def with_jumps_accepted(
+    stored: Sequence[PriceQuote], jumps: Sequence[PriceQuote]
+) -> tuple[PriceQuote, ...]:
+    """``stored`` with the held-back ``jumps`` accepted after a check by hand.
+
+    A jump replaces the stored prices of its asset unless a newer price was stored
+    meanwhile.
+    """
+    latest = latest_prices(stored, dt.date.max)
+    take = {
+        q.isin: q for q in jumps
+        if q.isin not in latest or latest[q.isin].date <= q.date
+    }
+    kept = [q for q in stored if q.isin not in take]
+    return (*kept, *take.values())
 
 
 def _judge(

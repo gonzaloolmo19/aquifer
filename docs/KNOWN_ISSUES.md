@@ -594,6 +594,36 @@ likely than a real move of that size.
 `aquifer.io` locks `ledger.csv.lock` with `fcntl` on Linux and macOS, and with `msvcrt` on
 Windows. Only the POSIX path runs in the test suite, as in N5.
 
+### N15 — Core warnings stay in English in a Spanish bot · Low · Open
+- **Where:** `aquifer.bot.render`.
+- **Problem:** The bot's own texts are in English or Spanish. Texts produced by the core are
+  plain English strings: data warnings (stale price, money in transit), the preview's
+  warnings, validation errors and price-source errors. A Spanish message can therefore mix
+  both languages.
+- **Fix, if needed:** give those warnings a code and fields, as the bot's catalog does, and
+  translate them in `aquifer.bot.i18n`.
+
+### N16 — Telegram sees the bot's messages · Low · By design
+Bot chats are not end-to-end encrypted, so Telegram's servers see weights, amounts and fund
+names. The token is a password for the bot. Both are documented in `docs/BOT.md`, with
+`notify --stdout` as the way to use another channel.
+
+### N17 — The bot does one thing at a time · Low · By design
+One process polls Telegram and runs the schedule in turn. A price refresh, about one second
+per asset, delays the answer to a command sent meanwhile. Telegram keeps the message, so
+nothing is lost. Threads would add locking for little gain at this scale.
+
+### N18 — Appending to a hand-written log broke its columns · Medium · **Fixed**
+- **Where:** `aquifer.io.append_operation`.
+- **Problem:** The reader accepts a header with only some columns, in any order. The writer,
+  though, always appended the seven columns in the standard order. On such a file, the next
+  `aquifer buy` made the log unreadable ("more cells than columns"), or put values in the
+  wrong columns. The previous file was still in `ledger.csv.bak`.
+- **Resolution (2026-12-19):** the new row follows the file's own header. Columns that it
+  needs and the header lacks are added at the end of the header line. Older rows, now shorter
+  than the header, stay valid. Test: `test_appending_follows_a_hand_written_header`. Found by
+  the bot tests, whose log has five columns.
+
 ### N9 — Money in transit is valued at its redemption amount · Low · By design
 While a fund transfer is pending (`transfer_out` without `transfer_in`), `aquifer.valuation`
 counts the redeemed EUR in the destination fund. The destination's price moves during those

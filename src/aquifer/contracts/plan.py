@@ -211,6 +211,14 @@ class Plan(Contract):
             return isin
         return spec.alias or spec.name or isin
 
+    def named(self, text: str) -> str:
+        """``text`` with every ISIN of the plan replaced by its :meth:`label`."""
+        for spec in self.assets:
+            label = self.label(spec.isin)
+            if label != spec.isin:
+                text = text.replace(spec.isin, label)
+        return text
+
     def to_portfolio(self, values: Mapping[str, float]) -> Portfolio:
         """Engine portfolio with these EUR values (missing ISINs are worth 0).
 
