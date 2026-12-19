@@ -1,7 +1,21 @@
-"""Command line: ``aquifer recommend``, ``fetch``, ``holdings``, ``schema``.
+"""Command line.
 
-Exit codes: 0 success; 1 ``fetch`` needs a look: some asset could not be priced,
-or its new price was held back (the others were still saved); 2 invalid input
+Data commands work on a data folder (``--home``, ``$AQUIFER_HOME`` or
+``~/.aquifer``; see :mod:`aquifer.workspace`). Each file can be overridden with
+``--plan``, ``--ledger`` and ``--prices``.
+
+* ``init``: create the data folder.
+* ``status``: weights, bands, gains, warnings.
+* ``recommend [AMOUNT]``: where the contribution goes, and transfers.
+* ``fetch``: download the latest prices.
+* ``buy``, ``sell``, ``transfer out``, ``transfer in``: record an operation,
+  after a preview and a confirmation (``--yes`` skips the question).
+* ``undo``: remove the last recorded operation.
+* ``history``: the last operations.
+* ``holdings``: lots and cost basis. ``schema``: JSON Schemas of the formats.
+
+Exit codes: 0 success; 1 nothing done (cancelled), or ``fetch`` needs a look
+(an asset could not be priced, or its new price was held back); 2 invalid input
 (every problem is printed).
 """
 
@@ -10,24 +24,37 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
-from aquifer.advice import format_recommendation, recommend
+from aquifer.advice import format_recommendation, format_status, recommend
+from aquifer.bookkeeping import OperationError, Preview, make_operation, pending_source, preview
+from aquifer.contracts.ledger import Operation, OperationKind
+from aquifer.contracts.plan import Plan
 from aquifer.holdings import LedgerError, replay
 from aquifer.io import (
     InputError,
+    append_operation,
     export_schemas,
+    file_digest,
     files_digest,
     load_ledger,
     load_plan,
     load_prices,
+    remove_last_operation,
     save_prices,
     save_recommendation,
 )
 from aquifer.sources import DEFAULT_MAX_JUMP, Getter, PriceUpdate, http_get, update_prices
+from aquifer.workspace import Workspace, init_workspace, resolve_home
 
-__all__ = ["main"]
+__all__ = ["format_update", "main"]
+
+#: Seconds between assets when fetching, to be polite to the websites.
+FETCH_PAUSE = 1.0
+
+
+# ---------------------------------------------------------------------------- parsing
 
 
 def _date(text: str) -> dt.date:
@@ -37,33 +64,106 @@ def _date(text: str) -> dt.date:
         raise argparse.ArgumentTypeError(f"expected a date as YYYY-MM-DD; got {text!r}") from None
 
 
+def _number(text: str) -> float:
+    if "," in text:
+        raise argparse.ArgumentTypeError(
+            f"{text!r}: use a dot for decimals and no thousands separator, e.g. 1040.50"
+        )
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"expected a number; got {text!r}") from None
+    if not value > 0.0 or value == float("inf"):
+        raise argparse.ArgumentTypeError(f"expected a positive number; got {text!r}")
+    return value
+
+
+def _files(*, plan: bool = True, ledger: bool = True, prices: bool = True) -> argparse.ArgumentParser:
+    """Options that locate the data files."""
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--home", type=Path, default=None,
+                   help="data folder (default: $AQUIFER_HOME, else ~/.aquifer)")
+    if plan:
+        p.add_argument("--plan", type=Path, default=None, help="plan file (TOML)")
+    if ledger:
+        p.add_argument("--ledger", type=Path, default=None, help="operations log (CSV)")
+    if prices:
+        p.add_argument("--prices", type=Path, default=None, help="prices (CSV)")
+    return p
+
+
+def _record_options() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(add_help=False)
+    p.add_argument("--date", type=_date, default=None, help="date of the operation (default: today)")
+    p.add_argument("--note", default="", help="free text stored with the operation")
+    p.add_argument("-y", "--yes", action="store_true", help="record without asking")
+    return p
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="aquifer", description="Where to put the next contribution, and when to rebalance."
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
+    rec_opts = _record_options()
 
-    rec = sub.add_parser("recommend", help="orders for a contribution on a date")
-    rec.add_argument("--plan", type=Path, required=True, help="plan file (TOML)")
-    rec.add_argument("--ledger", type=Path, required=True, help="operations log (CSV)")
-    rec.add_argument("--prices", type=Path, required=True, help="prices (CSV)")
-    rec.add_argument("--cash", type=float, default=None,
-                     help="new cash in EUR (default: the plan's contribution)")
+    init = sub.add_parser("init", help="create the data folder with a plan template")
+    init.add_argument("--home", type=Path, default=None,
+                      help="data folder (default: $AQUIFER_HOME, else ~/.aquifer)")
+
+    status = sub.add_parser("status", parents=[_files()], help="weights, bands, gains and warnings")
+    status.add_argument("--as-of", type=_date, default=None, help="date (default: today)")
+
+    rec = sub.add_parser("recommend", parents=[_files()],
+                         help="where the contribution goes, and transfers")
+    rec.add_argument("amount", nargs="?", type=float, default=None,
+                     help="new cash in EUR (default: the plan's contribution; 0 for none)")
+    rec.add_argument("--cash", type=float, default=None, help=argparse.SUPPRESS)
     rec.add_argument("--as-of", type=_date, default=None, help="date (default: today)")
     rec.add_argument("--json", type=Path, default=None, help="also write the result as JSON")
 
-    fetch = sub.add_parser("fetch", help="download the latest price of every plan asset")
-    fetch.add_argument("--plan", type=Path, required=True, help="plan file (TOML)")
-    fetch.add_argument("--prices", type=Path, required=True,
-                       help="prices file (CSV) to update; created if missing")
+    fetch = sub.add_parser("fetch", parents=[_files(ledger=False)],
+                           help="download the latest price of every plan asset")
     fetch.add_argument("--dry-run", action="store_true", help="show the result, write nothing")
     fetch.add_argument("--accept-jumps", action="store_true",
                        help="accept moves above --max-jump, after checking them by hand")
     fetch.add_argument("--max-jump", type=float, default=DEFAULT_MAX_JUMP,
-                       help="largest move against the stored price accepted without checking (default 0.15)")
+                       help="largest move against the stored price accepted without checking "
+                            "(default 0.15)")
 
-    hold = sub.add_parser("holdings", help="lots, cost basis and transfers in transit")
-    hold.add_argument("--ledger", type=Path, required=True, help="operations log (CSV)")
+    for kind, verb in (("buy", "bought"), ("sell", "sold")):
+        cmd = sub.add_parser(kind, parents=[_files(), rec_opts], help=f"record units {verb}")
+        cmd.add_argument("asset", help="alias or ISIN")
+        cmd.add_argument("units", type=_number, help=f"units {verb}")
+        cmd.add_argument("amount", type=_number,
+                         help="EUR paid, fees included" if kind == "buy"
+                         else "EUR received, net of fees")
+
+    transfer = sub.add_parser("transfer", help="record a tax-free transfer between funds")
+    tsub = transfer.add_subparsers(dest="direction", required=True, metavar="out|in")
+    t_out = tsub.add_parser("out", parents=[_files(), rec_opts],
+                            help="the source fund was redeemed (money now in transit)")
+    t_out.add_argument("source", help="fund redeemed (alias or ISIN)")
+    t_out.add_argument("target", help="fund the money goes to (alias or ISIN)")
+    t_out.add_argument("units", type=_number, help="units redeemed")
+    t_out.add_argument("amount", type=_number, help="redemption value in EUR")
+    t_in = tsub.add_parser("in", parents=[_files(), rec_opts],
+                           help="the destination fund received the money")
+    t_in.add_argument("target", help="fund that received the money (alias or ISIN)")
+    t_in.add_argument("units", type=_number, help="units received")
+    t_in.add_argument("--from", dest="source", default=None,
+                      help="source fund; needed only if several transfers are in transit")
+    t_in.add_argument("--amount", type=_number, default=None, help="EUR subscribed (optional)")
+
+    undo = sub.add_parser("undo", parents=[_files()], help="remove the last recorded operation")
+    undo.add_argument("-y", "--yes", action="store_true", help="remove without asking")
+
+    history = sub.add_parser("history", parents=[_files(prices=False)],
+                             help="the last recorded operations")
+    history.add_argument("-n", type=int, default=10, help="how many (default 10)")
+
+    hold = sub.add_parser("holdings", parents=[_files(plan=False, prices=False)],
+                          help="lots, cost basis and transfers in transit")
     hold.add_argument("--as-of", type=_date, default=None, help="date (default: everything)")
 
     schema = sub.add_parser("schema", help="write the JSON Schemas of every file format")
@@ -71,38 +171,78 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _recommend(args: argparse.Namespace) -> int:
-    plan = load_plan(args.plan)
-    ledger = load_ledger(args.ledger)
-    prices = load_prices(args.prices)
+def _workspace(args: argparse.Namespace) -> Workspace:
+    return Workspace.locate(
+        getattr(args, "home", None),
+        getattr(args, "plan", None),
+        getattr(args, "ledger", None),
+        getattr(args, "prices", None),
+    )
+
+
+def _require(path: Path, what: str) -> Path:
+    if not path.exists():
+        raise InputError([f"{what} {path} not found; create the data folder with `aquifer init`"])
+    return path
+
+
+# --------------------------------------------------------------------------- commands
+
+
+def _init(args: argparse.Namespace) -> int:
+    home = resolve_home(args.home)
+    for path in init_workspace(home):
+        print(f"created {path}")
+    print(f"\nNext: edit {home / 'plan.toml'}, record your positions with `aquifer buy`, "
+          "then run `aquifer fetch` and `aquifer status`.")
+    return 0
+
+
+def _status(args: argparse.Namespace) -> int:
+    ws = _workspace(args)
+    plan = load_plan(_require(ws.plan, "plan"))
+    ledger = load_ledger(_require(ws.ledger, "operations log"))
+    prices = load_prices(ws.prices) if ws.prices.exists() else ()
     as_of: dt.date = args.as_of or dt.date.today()
-    digest = files_digest([args.plan, args.ledger, args.prices])
     try:
-        rec = recommend(plan, ledger.operations, prices, as_of, args.cash, digest)
+        rec = recommend(plan, ledger.operations, prices, as_of, cash_inflow=0.0)
     except LedgerError as err:
         raise ledger.locate(err) from None
-    print(format_recommendation(rec))
+    print(_named(plan, format_status(rec, plan)))
+    return 0
+
+
+def _recommend(args: argparse.Namespace) -> int:
+    ws = _workspace(args)
+    plan = load_plan(_require(ws.plan, "plan"))
+    ledger = load_ledger(_require(ws.ledger, "operations log"))
+    prices = load_prices(_require(ws.prices, "prices file"))
+    as_of: dt.date = args.as_of or dt.date.today()
+    cash = args.amount if args.amount is not None else args.cash
+    digest = files_digest([ws.plan, ws.ledger, ws.prices])
+    try:
+        rec = recommend(plan, ledger.operations, prices, as_of, cash, digest)
+    except LedgerError as err:
+        raise ledger.locate(err) from None
+    print(_named(plan, format_recommendation(rec)))
     if args.json is not None:
         save_recommendation(rec, args.json)
     return 0
 
 
-#: Seconds between assets when fetching, to be polite to the websites.
-FETCH_PAUSE = 1.0
-
-
 def _fetch(args: argparse.Namespace, get: Getter | None = None) -> int:
-    plan = load_plan(args.plan)
+    ws = _workspace(args)
+    plan = load_plan(_require(ws.plan, "plan"))
     get = get if get is not None else http_get
-    stored = load_prices(args.prices) if args.prices.exists() else ()
+    stored = load_prices(ws.prices) if ws.prices.exists() else ()
     result = update_prices(plan, stored, get, dt.date.today(), max_jump=args.max_jump,
                            accept_jumps=args.accept_jumps, pause=FETCH_PAUSE)
     print(format_update(result))
     if args.dry_run:
         print("\nDry run: nothing written.")
-    elif any(c.status == "updated" for c in result.changes) or not args.prices.exists():
-        backup = save_prices(result.quotes, args.prices)
-        print(f"\nWritten {args.prices}" + (f" (previous copy: {backup.name})" if backup else ""))
+    elif any(c.status == "updated" for c in result.changes) or not ws.prices.exists():
+        backup = save_prices(result.quotes, ws.prices)
+        print(f"\nWritten {ws.prices}" + (f" (previous copy: {backup.name})" if backup else ""))
     else:
         print("\nNothing new: file left as it was.")
     return 1 if result.failed or result.kept else 0
@@ -124,8 +264,165 @@ def format_update(result: PriceUpdate) -> str:
     return "\n".join(rows)
 
 
+#: Asks a yes/no question; replaced in tests.
+Ask = Callable[[str], bool]
+
+
+def _ask(question: str) -> bool:
+    try:
+        answer = input(f"{question} [y/N] ")
+    except EOFError:
+        print()
+        return False
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _describe(plan: Plan, op: Operation) -> str:
+    spec = plan.asset(op.isin)
+    name = f"{spec.name or spec.isin}" + (f" ({spec.alias})" if spec.alias else "")
+    amount = f" for {op.amount:,.2f} EUR" if op.amount is not None else ""
+    if op.kind == "buy":
+        head = f"Buy {op.units:,.6g} units of {name}{amount}"
+    elif op.kind == "sell":
+        head = f"Sell {op.units:,.6g} units of {name}{amount}"
+    elif op.kind == "transfer_out":
+        assert op.counterparty is not None
+        head = (f"Transfer out: redeem {op.units:,.6g} units of {name}{amount}, "
+                f"going to {plan.label(op.counterparty)}")
+    else:
+        assert op.counterparty is not None
+        head = f"Transfer in: {op.units:,.6g} units of {name} received from {plan.label(op.counterparty)}"
+    return f"{head}, on {op.date}" + (f'  "{op.note}"' if op.note else "")
+
+
+def format_preview(plan: Plan, pv: Preview) -> str:
+    """The preview shown before an operation is recorded."""
+    op = pv.operation
+    rows = [_describe(plan, op)]
+    if pv.unit_price is not None:
+        last = (f" (last known {pv.last_price.price:,.4f} on {pv.last_price.date})"
+                if pv.last_price is not None else "")
+        rows.append(f"  Price per unit: {pv.unit_price:,.4f} EUR{last}")
+    for isin, before in pv.before.items():
+        after = pv.after[isin]
+        rows.append(
+            f"  {plan.label(isin)}: {before.units:,.6g} -> {after.units:,.6g} units; "
+            f"cost basis {before.cost_basis:,.2f} -> {after.cost_basis:,.2f} EUR"
+            + (f"; in transit {after.in_transit:,.2f} EUR" if after.in_transit else "")
+        )
+    if pv.realized_gain is not None and pv.tax is not None:
+        rows.append(f"  Realised gain: {pv.realized_gain:+,.2f} EUR; "
+                    f"estimated extra tax this year: {pv.tax:,.2f} EUR")
+    rows.extend(f"  ! {w}" for w in pv.warnings)
+    return "\n".join(rows)
+
+
+def _named(plan: Plan | None, text: str) -> str:
+    """Replace the plan's ISINs in a message by their alias or name."""
+    if plan is None:
+        return text
+    for spec in plan.assets:
+        label = plan.label(spec.isin)
+        if label != spec.isin:
+            text = text.replace(spec.isin, label)
+    return text
+
+
+def _resolve(plan: Plan, ref: str) -> str:
+    try:
+        return plan.resolve(ref).isin
+    except KeyError as err:
+        raise OperationError(err.args[0]) from None
+
+
+def _record(ws: Workspace, plan: Plan, op: Operation, yes: bool, ask: Ask) -> int:
+    ledger = load_ledger(ws.ledger) if ws.ledger.exists() else None
+    digest = file_digest(ws.ledger)
+    prices = load_prices(ws.prices) if ws.prices.exists() else ()
+    pv = preview(plan, ledger.operations if ledger else (), prices, op, dt.date.today())
+    print(_named(plan, format_preview(plan, pv)))
+    if not yes and not ask("Record this operation?"):
+        print("Cancelled: nothing written.")
+        return 1
+    backup = append_operation(op, ws.ledger, expected_digest=digest)
+    print(f"Recorded in {ws.ledger}" + (f" (previous copy: {backup.name})" if backup else ""))
+    return 0
+
+
+def _operation(args: argparse.Namespace, ask: Ask) -> int:
+    ws = _workspace(args)
+    plan = load_plan(_require(ws.plan, "plan"))
+    try:
+        return _operation_in(args, ask, ws, plan)
+    except OperationError as err:
+        raise OperationError(_named(plan, str(err))) from None
+
+
+def _operation_in(args: argparse.Namespace, ask: Ask, ws: Workspace, plan: Plan) -> int:
+    date: dt.date = args.date or dt.date.today()
+    kind: OperationKind
+    if args.command in ("buy", "sell"):
+        kind = args.command
+        op = make_operation(plan, kind, args.asset, args.units, args.amount, date, note=args.note)
+    elif args.direction == "out":
+        op = make_operation(plan, "transfer_out", args.source, args.units, args.amount, date,
+                            counterparty=args.target, note=args.note)
+    else:
+        source = args.source
+        if source is None:
+            ledger = load_ledger(_require(ws.ledger, "operations log"))
+            try:
+                holdings = replay(ledger.operations)
+            except LedgerError as err:
+                raise ledger.locate(err) from None
+            source = pending_source(plan, holdings, _resolve(plan, args.target))
+        op = make_operation(plan, "transfer_in", args.target, args.units, args.amount, date,
+                            counterparty=source, note=args.note)
+    return _record(ws, plan, op, args.yes, ask)
+
+
+def _undo(args: argparse.Namespace, ask: Ask) -> int:
+    ws = _workspace(args)
+    ledger = load_ledger(_require(ws.ledger, "operations log"))
+    if not ledger.operations:
+        print("No operations to remove.")
+        return 1
+    digest = file_digest(ws.ledger)
+    last = ledger.operations[-1]
+    plan = load_plan(ws.plan) if ws.plan.exists() else None
+    shown = _describe(plan, last) if plan is not None and last.isin in plan.isins else (
+        f"{last.kind} {last.units:g} units of {last.isin} on {last.date}")
+    print(f"Last operation (line {ledger.lines[-1]} of {ws.ledger.name}):\n  {shown}")
+    if not args.yes and not ask("Remove it?"):
+        print("Cancelled: nothing written.")
+        return 1
+    _, backup = remove_last_operation(ws.ledger, expected_digest=digest)
+    print(f"Removed from {ws.ledger}" + (f" (previous copy: {backup.name})" if backup else ""))
+    return 0
+
+
+def _history(args: argparse.Namespace) -> int:
+    ws = _workspace(args)
+    ledger = load_ledger(_require(ws.ledger, "operations log"))
+    plan = load_plan(ws.plan) if ws.plan.exists() else None
+    ops = ledger.operations[-args.n:] if args.n > 0 else ()
+    if not ops:
+        print("No operations recorded.")
+        return 0
+    print(f"{'Date':<12}{'Kind':<14}{'Asset':<24}{'Units':>14}{'Amount':>14}  Other / note")
+    for op in ops:
+        label = plan.label(op.isin) if plan else op.isin
+        other = (plan.label(op.counterparty) if plan else op.counterparty) if op.counterparty else ""
+        amount = f"{op.amount:,.2f}" if op.amount is not None else ""
+        extra = " ".join(x for x in (other, op.note) if x)
+        print(f"{op.date.isoformat():<12}{op.kind:<14}{label[:23]:<24}{op.units:>14,.6g}"
+              f"{amount:>14}  {extra}")
+    return 0
+
+
 def _holdings(args: argparse.Namespace) -> int:
-    ledger = load_ledger(args.ledger)
+    ws = _workspace(args)
+    ledger = load_ledger(_require(ws.ledger, "operations log"))
     try:
         holdings = replay(ledger.operations, args.as_of)
     except LedgerError as err:
@@ -146,19 +443,29 @@ def _holdings(args: argparse.Namespace) -> int:
     return 0
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(argv: Sequence[str] | None = None, ask: Ask = _ask) -> int:
     args = _parser().parse_args(argv)
     try:
+        if args.command == "init":
+            return _init(args)
+        if args.command == "status":
+            return _status(args)
         if args.command == "recommend":
             return _recommend(args)
-        if args.command == "holdings":
-            return _holdings(args)
         if args.command == "fetch":
             return _fetch(args)
+        if args.command in ("buy", "sell", "transfer"):
+            return _operation(args, ask)
+        if args.command == "undo":
+            return _undo(args, ask)
+        if args.command == "history":
+            return _history(args)
+        if args.command == "holdings":
+            return _holdings(args)
         for path in export_schemas(args.out):
             print(path)
         return 0
-    except (InputError, ValueError) as err:
+    except (InputError, OperationError, ValueError) as err:
         print("error:", file=sys.stderr)
         for line in str(err).splitlines():
             print(f"  {line}", file=sys.stderr)

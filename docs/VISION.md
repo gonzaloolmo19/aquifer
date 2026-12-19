@@ -16,7 +16,7 @@ ETFs. It may be published for others and as a portfolio piece.
 | 1. Mathematical engine | Deterministic core with no I/O: waterfilling, bands, joint rebalancing, invariants | Closed for now (2026-12-18); deferred items in [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) |
 | 2. Schemas and data contracts | What a portfolio, a holding, a price and a plan look like, and how they are validated | Built (2026-12-18): [`DATA.md`](DATA.md) |
 | 3. Data acquisition | Prices and NAVs, kept strictly apart from the calculation | Built (2026-12-18): `aquifer fetch`, [`DATA.md`](DATA.md#fetching-prices-aquifer-fetch) |
-| 4. Orchestration | A scheduler and a Telegram bot that notifies | Not started |
+| 4. Orchestration | A comfortable CLI, an MCP server for agents, and a Telegram bot with its own schedule | CLI built (2026-12-19): [`CLI.md`](CLI.md). MCP and bot next |
 
 ## Design decisions
 
@@ -59,6 +59,18 @@ ETFs. It may be published for others and as a portfolio piece.
       costs.
     - A new price replaces the stored one only after the checks pass. The file is rewritten
       atomically, with a `.bak` copy.
+15. Phase 4 (2026-12-19):
+    - The repository stays generic: no agent is required.
+    - One core serves three front ends:
+      - the CLI, in English;
+      - an MCP server for any agent;
+      - a simple Telegram bot for people who use no agent. It is the only part with a
+        language setting (English and Spanish).
+    - The bot runs its own schedule, with catch-up of missed runs. `aquifer notify` (planned)
+      serves external schedulers.
+    - Operations are recorded through `aquifer buy`, `sell`, `transfer` and `undo`, always with
+      a preview and checks. The data lives in one folder (`--home`, `AQUIFER_HOME`,
+      `~/.aquifer`).
 
 ## The original Phase 1 specification
 

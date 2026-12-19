@@ -1,0 +1,97 @@
+# Using aquifer from the command line
+
+Everything works on one **data folder** holding three files:
+- `plan.toml`: what you want to hold;
+- `ledger.csv`: every operation, appended as it happens;
+- `prices.csv`: the latest prices.
+
+The formats are in [`DATA.md`](DATA.md).
+
+The folder is, in order of precedence:
+1. `--home DIR`;
+2. the `AQUIFER_HOME` environment variable;
+3. `~/.aquifer`.
+
+`--plan`, `--ledger` and `--prices` still override single files.
+
+## First steps
+
+```
+aquifer init                      # creates the folder with a commented plan template
+$EDITOR ~/.aquifer/plan.toml      # your assets, targets and contribution
+aquifer buy world 80 16000 --date 2024-03-04   # one buy per purchase lot you already hold
+aquifer fetch                     # latest prices
+aquifer status
+```
+
+Give each asset an `alias` in the plan (e.g. `world`, `scv`, `trend`). Every command then
+accepts the alias, or the ISIN.
+
+## Every month
+
+```
+aquifer fetch                 # refresh prices (safe: see DATA.md)
+aquifer recommend             # where the plan's usual contribution goes
+aquifer recommend 750         # ... or another amount; 0 for transfers only
+aquifer buy scv 12.5 1040     # record what you executed: units, then EUR paid with fees
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `init` | Create the data folder; never overwrites |
+| `status` | Value, gains, weights against bands, money in transit, whether anything is due, warnings |
+| `recommend [AMOUNT]` | Orders for a contribution and any transfer, with drift alerts (`--json FILE` saves it) |
+| `fetch` | Download the latest price of every plan asset (`--dry-run`, `--accept-jumps`) |
+| `buy ASSET UNITS EUR` | Record a purchase; EUR paid, fees included |
+| `sell ASSET UNITS EUR` | Record a sale; EUR received, net of fees. Shows the gain and estimated tax |
+| `transfer out FROM TO UNITS EUR` | A fund was redeemed toward another; the money is in transit |
+| `transfer in TO UNITS` | The destination fund received the units. The source is found by itself; `--from` is needed only if several transfers are in transit |
+| `undo` | Remove the last recorded operation (the last row of the file) |
+| `history [-n N]` | The last N operations |
+| `holdings` | Lots with acquisition date and cost |
+| `schema --out DIR` | JSON Schemas of the file formats |
+
+Recording commands accept `--date YYYY-MM-DD` (default today) and `--note TEXT`.
+
+## Preview and confirmation
+
+`buy`, `sell`, `transfer` and `undo` show what will change and ask before writing:
+
+```
+$ aquifer buy scv 12.5 10400
+Buy 12.5 units of SPDR USA Small Cap Value (scv) for 10,400.00 EUR, on 2026-12-19
+  Price per unit: 832.0000 EUR (last known 83.0600 on 2026-12-18)
+  scv: 90 -> 102.5 units; cost basis 6,300.00 -> 16,700.00 EUR
+  ! 832.0000 EUR per unit is +901.7% from the last known price 83.0600 (2026-12-18): check the units and the amount
+Record this operation? [y/N]
+```
+
+**What is checked before anything is written:**
+- the asset exists in the plan;
+- the date is not in the future;
+- an ETF is never transferred;
+- a transfer stays inside its fund group;
+- the whole log still replays: no selling more than is held, no `transfer in` without its
+  `transfer out`.
+
+**Warnings:**
+- a price per unit more than 5 % from the last known price, which is usually a typo;
+- a date older than the last operation;
+- an identical row already in the log;
+- for a loss, the two-month rule.
+
+**Safety of the file:**
+- Writes are atomic, take a lock, and leave the previous file as `ledger.csv.bak`.
+- If the log changed between the preview and your answer, nothing is written.
+- `-y` / `--yes` skips the question, for scripts.
+- Numbers use a dot for decimals and no thousands separator: `1040.50`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Nothing done: cancelled, nothing to undo, or `fetch` needs a look |
+| 2 | Invalid input; every problem is printed |

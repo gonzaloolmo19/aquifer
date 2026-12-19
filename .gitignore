@@ -12,3 +12,8 @@ research/data/
 
 # Personal plans, ledgers, prices and recommendations (see docs/DATA.md)
 private/
+
+# Backups, locks and temporary files written next to data files
+*.bak
+*.lock
+*.tmp

@@ -583,6 +583,17 @@ not fetched for months, a genuine move larger than 15 % is held back until it is
 with `--accept-jumps`. That is the intended trade-off: a wrong listing or a bad tick is more
 likely than a real move of that size.
 
+### N13 — `undo` removes the last row of the file, not the latest date · Low · By design
+- **Behaviour.** `aquifer undo` removes the operation recorded last, which is the last row of
+  `ledger.csv`. That is what "undo" means after a mistake. If an operation was back-dated, it
+  is not necessarily the one with the latest date.
+- **Safety.** The preview names the operation before anything is removed, and the previous
+  file stays as `ledger.csv.bak`.
+
+### N14 — The ledger lock is untested on Windows · Low · Open
+`aquifer.io` locks `ledger.csv.lock` with `fcntl` on Linux and macOS, and with `msvcrt` on
+Windows. Only the POSIX path runs in the test suite, as in N5.
+
 ### N9 — Money in transit is valued at its redemption amount · Low · By design
 While a fund transfer is pending (`transfer_out` without `transfer_in`), `aquifer.valuation`
 counts the redeemed EUR in the destination fund. The destination's price moves during those

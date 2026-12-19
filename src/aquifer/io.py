@@ -5,7 +5,9 @@
   :func:`load_prices`). Blank lines and lines starting with ``#`` are skipped,
   so the files can carry comments. Empty cells mean "not given".
 * Prices are rewritten safely by :func:`save_prices` (temporary file, backup,
-  atomic replace).
+  atomic replace). The operations log is only ever appended to, or has its last
+  row removed, the same way and under a lock (:func:`append_operation`,
+  :func:`remove_last_operation`).
 * Recommendation: JSON (:func:`save_recommendation`).
 * JSON Schemas of every contract (:func:`export_schemas`).
 
@@ -17,11 +19,14 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io as _io
 import json
 import os
 import shutil
+import sys
 import tomllib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, TypeVar
@@ -39,12 +44,15 @@ __all__ = [
     "PRICE_COLUMNS",
     "InputError",
     "Ledger",
+    "LedgerChangedError",
+    "append_operation",
     "export_schemas",
     "files_digest",
     "load_ledger",
     "load_plan",
     "load_prices",
     "load_recommendation",
+    "remove_last_operation",
     "save_prices",
     "save_recommendation",
 ]
@@ -187,6 +195,116 @@ def save_prices(quotes: Iterable[PriceQuote], path: Path) -> Path | None:
         shutil.copy2(path, backup)
     os.replace(tmp, path)
     return backup
+
+
+class LedgerChangedError(InputError):
+    """The operations log changed between the preview and the write."""
+
+
+def file_digest(path: Path) -> str:
+    """SHA-256 of a file's content, or of nothing if it does not exist."""
+    return hashlib.sha256(path.read_bytes() if path.exists() else b"").hexdigest()
+
+
+@contextmanager
+def _locked(path: Path) -> Iterator[None]:
+    """Exclusive lock on ``<path>.lock``, so two writers never interleave."""
+    lock = path.with_name(path.name + ".lock")
+    with lock.open("a+b") as fh:
+        if sys.platform == "win32":  # pragma: no cover - exercised on Windows only
+            import msvcrt
+
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _replace_text(path: Path, text: str) -> Path | None:
+    """Write ``text`` to ``path`` via a temporary file; keep the old file as ``.bak``."""
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("w", encoding="utf-8", newline="") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    backup: Path | None = None
+    if path.exists():
+        backup = path.with_name(path.name + ".bak")
+        shutil.copy2(path, backup)
+    os.replace(tmp, path)
+    return backup
+
+
+def _operation_row(op: Operation) -> str:
+    cells = [
+        op.date.isoformat(),
+        op.kind,
+        op.isin,
+        repr(op.units),
+        repr(op.amount) if op.amount is not None else "",
+        op.counterparty or "",
+        op.note,
+    ]
+    out = _io.StringIO()
+    csv.writer(out, lineterminator="\n").writerow(cells)
+    return out.getvalue()
+
+
+def append_operation(op: Operation, path: Path, expected_digest: str | None = None) -> Path | None:
+    """Append one operation to the log; return the backup of the previous file.
+
+    Args:
+        op: The operation, already checked (:func:`aquifer.bookkeeping.preview`).
+        path: The operations log; created with its header if missing.
+        expected_digest: :func:`file_digest` of the log when the operation was
+            checked. If the file changed since, nothing is written.
+
+    Raises:
+        LedgerChangedError: The log changed after the check.
+    """
+    with _locked(path):
+        if expected_digest is not None and file_digest(path) != expected_digest:
+            raise LedgerChangedError([f"{path.name} changed since the preview; run again"])
+        text = path.read_text(encoding="utf-8") if path.exists() else ""
+        if not text.strip():
+            text = ",".join(LEDGER_COLUMNS) + "\n"
+        elif not text.endswith("\n"):
+            text += "\n"
+        return _replace_text(path, text + _operation_row(op))
+
+
+def remove_last_operation(
+    path: Path, expected_digest: str | None = None
+) -> tuple[Operation, Path | None]:
+    """Remove the last operation row of the log (the last one in the file).
+
+    Comments and blank lines are kept. Returns the removed operation and the backup.
+
+    Raises:
+        InputError: The log is invalid or has no operations.
+        LedgerChangedError: The log changed after ``expected_digest`` was taken.
+    """
+    with _locked(path):
+        if expected_digest is not None and file_digest(path) != expected_digest:
+            raise LedgerChangedError([f"{path.name} changed since the preview; run again"])
+        ledger = load_ledger(path)
+        if not ledger.operations:
+            raise InputError([f"{path.name}: no operations to remove"])
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        del lines[ledger.lines[-1] - 1]
+        backup = _replace_text(path, "".join(lines))
+        return ledger.operations[-1], backup
 
 
 def save_recommendation(rec: Recommendation, path: Path) -> None:

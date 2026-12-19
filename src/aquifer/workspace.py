@@ -1,0 +1,124 @@
+"""Where the data lives: one folder with ``plan.toml``, ``ledger.csv`` and ``prices.csv``.
+
+The folder is, in order of precedence:
+
+1. ``--home DIR`` on the command line;
+2. the ``AQUIFER_HOME`` environment variable;
+3. ``~/.aquifer``.
+
+Each file can still be given on its own (``--plan``, ``--ledger``, ``--prices``),
+which overrides the one in the folder. :func:`init_workspace` creates a folder
+with a commented plan template and empty files.
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final
+
+from aquifer.io import LEDGER_COLUMNS, PRICE_COLUMNS
+
+__all__ = ["DEFAULT_HOME", "ENV_HOME", "PLAN_TEMPLATE", "Workspace", "init_workspace", "resolve_home"]
+
+ENV_HOME: Final = "AQUIFER_HOME"
+DEFAULT_HOME: Final = Path("~/.aquifer")
+PLAN_FILE: Final = "plan.toml"
+LEDGER_FILE: Final = "ledger.csv"
+PRICES_FILE: Final = "prices.csv"
+
+
+def resolve_home(explicit: Path | None = None) -> Path:
+    """The data folder: ``explicit``, else ``$AQUIFER_HOME``, else ``~/.aquifer``."""
+    if explicit is not None:
+        return explicit.expanduser()
+    env = os.environ.get(ENV_HOME)
+    return Path(env).expanduser() if env else DEFAULT_HOME.expanduser()
+
+
+@dataclass(frozen=True, slots=True)
+class Workspace:
+    """The three data files."""
+
+    home: Path
+    plan: Path
+    ledger: Path
+    prices: Path
+
+    @classmethod
+    def locate(
+        cls,
+        home: Path | None = None,
+        plan: Path | None = None,
+        ledger: Path | None = None,
+        prices: Path | None = None,
+    ) -> Workspace:
+        """Files of the data folder, each one overridable."""
+        root = resolve_home(home)
+        return cls(
+            root,
+            plan if plan is not None else root / PLAN_FILE,
+            ledger if ledger is not None else root / LEDGER_FILE,
+            prices if prices is not None else root / PRICES_FILE,
+        )
+
+
+PLAN_TEMPLATE: Final = '''\
+# aquifer plan. Format: docs/DATA.md. Edit the assets below, then run `aquifer status`.
+schema_version = 1
+
+[policy]
+transfer_cost = 0.0008   # EUR lost per EUR moved between funds (days out of the market)
+fixed_cost = 2.0         # EUR per rebalancing event
+# allow_sales = true     # allow tax-free transfers between funds
+
+[contribution]
+amount = 500.0           # usual monthly contribution, the default of `aquifer recommend`
+day_of_month = 1
+
+# One [[assets]] block per asset; the target weights sum to 1.
+# Uncomment and replace these examples with your own funds and ETFs.
+#
+# [[assets]]
+# isin = "IE00B03HCZ61"
+# name = "Global equity index fund"
+# alias = "world"          # short name for the command line
+# kind = "fund"            # "fund" (tax-free transfers) or "etf"
+# target_weight = 0.70
+#
+# [[assets]]
+# isin = "IE00B4L5Y983"
+# name = "World equity ETF"
+# alias = "etf"
+# kind = "etf"
+# target_weight = 0.30
+# cost = 0.0005            # half the bid-ask spread
+'''
+
+LEDGER_TEMPLATE: Final = (
+    "# Operations log. Record operations with `aquifer buy`, `sell`, `transfer`;\n"
+    "# to start, enter each current position as one buy per purchase lot.\n"
+    + ",".join(LEDGER_COLUMNS) + "\n"
+)
+PRICES_TEMPLATE: Final = (
+    "# Latest prices; `aquifer fetch` keeps this file up to date.\n"
+    + ",".join(PRICE_COLUMNS) + "\n"
+)
+
+
+def init_workspace(home: Path) -> list[Path]:
+    """Create the data folder with a plan template and empty log and prices.
+
+    Raises:
+        FileExistsError: One of the files already exists; nothing is written.
+    """
+    ws = Workspace.locate(home)
+    files = {ws.plan: PLAN_TEMPLATE, ws.ledger: LEDGER_TEMPLATE, ws.prices: PRICES_TEMPLATE}
+    existing = [p for p in files if p.exists()]
+    if existing:
+        raise FileExistsError(f"{existing[0]} already exists; nothing was written")
+    ws.home.mkdir(parents=True, exist_ok=True)
+    for path, text in files.items():
+        path.write_text(text, encoding="utf-8")
+    return list(files)

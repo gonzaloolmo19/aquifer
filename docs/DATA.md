@@ -6,7 +6,7 @@ aquifer keeps four kinds of data apart. Each has one format, one validated model
 | Data | File | Changes | Written by | Model |
 |---|---|---|---|---|
 | Plan | `plan.toml` | Rarely | The investor | `Plan` |
-| Operations log | `ledger.csv` | On every operation | The investor (later the notifier) | `Operation` |
+| Operations log | `ledger.csv` | On every operation | `aquifer buy`/`sell`/`transfer`, or the investor | `Operation` |
 | Prices | `prices.csv` | Each run of `aquifer fetch` | `aquifer fetch` (Phase 3), or the investor | `PriceQuote` |
 | Recommendation | JSON | Each run | aquifer | `Recommendation` |
 
@@ -14,31 +14,18 @@ Holdings are **not** a file. Units, lots, cost basis and money in transit are de
 the operations log, so they can never disagree with it.
 
 Working examples are in [`examples/`](../examples). The ISINs there are fictitious (country
-code `ZZ`).
-
-```
-aquifer recommend --plan examples/plan.toml --ledger examples/ledger.csv \
-                  --prices examples/prices.csv [--cash 500] [--as-of 2026-12-18] [--json out.json]
-aquifer fetch     --plan private/plan.toml --prices private/prices.csv [--dry-run]
-aquifer holdings  --ledger examples/ledger.csv
-aquifer schema    --out schemas/
-```
-
-Exit codes:
-- 0 means success.
-- 1 means `fetch` needs a look: an asset could not be priced, or its new price was held back.
-- 2 means invalid input; every problem is printed with its file, line and field.
+code `ZZ`). How to use the command line day to day, from `aquifer init` to recording
+operations: [`CLI.md`](CLI.md).
 
 ### Keeping your own portfolio private
 
-Real plans, ledgers, prices and recommendations hold personal financial data. Keep them in
-`private/`, which git ignores, or anywhere outside the repository; the command takes any
-path:
+Real plans, ledgers, prices and recommendations hold personal financial data. By default they
+live in `~/.aquifer`, outside the repository. To keep them inside it, use `private/`, which
+git ignores:
 
 ```
-mkdir -p private && cp examples/*.toml examples/*.csv private/
-aquifer recommend --plan private/plan.toml --ledger private/ledger.csv \
-                  --prices private/prices.csv --json private/recommendation.json
+aquifer init --home private
+export AQUIFER_HOME=$PWD/private     # or pass --home private to every command
 ```
 
 Only fictitious data belongs in `examples/` and in the tests.
@@ -73,6 +60,7 @@ day_of_month = 1         # for reminders
 [[assets]]
 isin = "ZZ0000000016"
 name = "Global equity index fund"
+alias = "world"          # optional short name for the command line
 kind = "fund"            # "fund" or "etf"
 target_weight = 0.50     # the weights of all assets sum to 1
 # cost = 0.0             # commission plus half the spread
@@ -105,7 +93,8 @@ date,kind,isin,units,amount,counterparty,note
 2025-06-13,transfer_in,ZZ0000000024,95.2,,ZZ0000000032,
 ```
 
-Append one row per operation and never rewrite old rows. Blank lines and lines starting with
+Append one row per operation and never rewrite old rows. `aquifer buy`, `sell` and
+`transfer` do it for you, after a preview and checks ([`CLI.md`](CLI.md)). Blank lines and lines starting with
 `#` are ignored.
 
 | kind | isin | units | amount | counterparty |

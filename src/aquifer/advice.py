@@ -18,7 +18,7 @@ from aquifer.contracts.recommendation import AssetStatus, OrderAdvice, Recommend
 from aquifer.holdings import replay
 from aquifer.valuation import ValuationError, check_operations, value
 
-__all__ = ["format_recommendation", "recommend"]
+__all__ = ["format_recommendation", "format_status", "recommend"]
 
 
 def recommend(
@@ -179,6 +179,55 @@ def format_recommendation(rec: Recommendation) -> str:
                 f"{alert.tax:+,.2f} {rec.currency}"
             )
             rows.append(f"      {alert.note}")
+    if rec.warnings:
+        rows.append("")
+        rows.append("Warnings:")
+        rows.extend(f"  - {w}" for w in rec.warnings)
+    return "\n".join(rows)
+
+
+def format_status(rec: Recommendation, plan: Plan) -> str:
+    """Plain-text overview of the portfolio, from a recommendation with no new cash."""
+    invested = sum(a.cost_basis for a in rec.assets)
+    gain = sum(a.unrealized_gain for a in rec.assets)
+    share = f" ({gain / invested:+.1%})" if invested > 0 else ""
+    rows = [
+        f"Portfolio on {rec.as_of}: {rec.total_value:,.2f} {rec.currency}   "
+        f"Unrealised gain: {gain:+,.2f}{share}   "
+        f"Realised in {rec.as_of.year}: {rec.realized_gain_ytd:+,.2f}",
+        "",
+        f"{'Asset':<22}{'Units':>12}{'Price':>11}{'Date':>7}{'Value':>12}{'Gain':>11}"
+        f"{'Weight':>8}{'Target':>8}{'Band':>17}  Status",
+    ]
+    rows.append("-" * len(rows[-1]))
+    for a in rec.assets:
+        label = plan.label(a.isin)[:21]
+        price = f"{a.price:,.2f}" if a.price is not None else "-"
+        date = f"{a.price_date:%d/%m}" if a.price_date is not None else "-"
+        band = f"[{a.lower_band:6.1%},{a.upper_band:6.1%}]"
+        state = {"ok": "ok", "breached_high": "above band", "breached_low": "below band"}[a.status]
+        rows.append(
+            f"{label:<22}{a.units:>12,.4f}{price:>11}{date:>7}{a.value:>12,.2f}"
+            f"{a.unrealized_gain:>+11,.2f}{a.weight:>8.1%}{a.target_weight:>8.1%}{band:>17}  {state}"
+        )
+        if a.in_transit:
+            rows.append(f"{'':<22}incl. {a.in_transit:,.2f} EUR in transit")
+    rows.append("")
+    if rec.has_transfers:
+        rows.append("Action: a transfer between funds is due now; see `aquifer recommend 0`.")
+    elif any(a.status != "ok" for a in rec.assets):
+        rows.append("Action: outside a band, but no transfer can fix it; "
+                    "the next contribution will (see `aquifer recommend`).")
+    else:
+        rows.append("Action: none; every asset is inside its band.")
+    if plan.contribution is not None:
+        day = (f" on day {plan.contribution.day_of_month}"
+               if plan.contribution.day_of_month is not None else "")
+        rows.append(f"Next contribution: {plan.contribution.amount:,.2f} {rec.currency}{day}; "
+                    "`aquifer recommend` says where it goes.")
+    for alert in rec.drift_alerts:
+        rows.append(f"! Large drift: {alert.label} at {alert.final_weight:.1%} against "
+                    f"{alert.target_weight:.1%}; see `aquifer recommend`.")
     if rec.warnings:
         rows.append("")
         rows.append("Warnings:")

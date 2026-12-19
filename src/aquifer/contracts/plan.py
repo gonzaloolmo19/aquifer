@@ -25,6 +25,8 @@ DEFAULT_FUND_GROUP: Final = "funds"
 _TARGET_SUM_TOL: Final = 1e-9
 
 AssetKind = Literal["fund", "etf"]
+#: A short name to type instead of the ISIN: lower case, digits, ``-`` and ``_``.
+Alias = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,23}$")]
 #: Where prices are downloaded from (Phase 3, ``aquifer.sources``).
 PriceSourceName = Literal["ft", "justetf", "yahoo"]
 
@@ -35,6 +37,8 @@ class AssetSpec(Contract):
     Attributes:
         isin: Identifier, also used as the asset id everywhere else.
         name: Human-readable name.
+        alias: Optional short name to type on the command line instead of the
+            ISIN, e.g. ``"world"`` or ``"scv"``.
         kind: ``"fund"`` (mutual fund) or ``"etf"`` (listed fund).
         target_weight: Strategic weight in [0, 1].
         cost: One-way proportional cost of trading the asset itself:
@@ -56,6 +60,7 @@ class AssetSpec(Contract):
 
     isin: Isin
     name: str = ""
+    alias: Alias | None = None
     kind: AssetKind
     target_weight: float = Field(ge=0.0, le=1.0)
     cost: float = Field(default=0.0, ge=0.0)
@@ -157,10 +162,18 @@ class Plan(Contract):
     @model_validator(mode="after")
     def _consistent(self) -> Plan:
         seen: set[str] = set()
+        aliases: set[str] = set()
         for spec in self.assets:
             if spec.isin in seen:
                 raise ValueError(f"ISIN {spec.isin} appears more than once")
             seen.add(spec.isin)
+            if spec.alias is not None:
+                if spec.alias in aliases:
+                    raise ValueError(f"alias {spec.alias!r} appears more than once")
+                aliases.add(spec.alias)
+        clash = {a for a in aliases if a.upper() in seen}
+        if clash:
+            raise ValueError(f"alias {sorted(clash)[0]!r} reads as an ISIN of the plan")
         total = math.fsum(spec.target_weight for spec in self.assets)
         if abs(total - 1.0) > _TARGET_SUM_TOL:
             raise ValueError(f"target weights must sum to 1; they sum to {total!r}")
@@ -176,6 +189,27 @@ class Plan(Contract):
             if spec.isin == isin:
                 return spec
         raise KeyError(isin)
+
+    def resolve(self, ref: str) -> AssetSpec:
+        """The asset named by an alias or an ISIN, ignoring case.
+
+        Raises:
+            KeyError: No asset matches; the message lists the valid names.
+        """
+        key = ref.strip()
+        for spec in self.assets:
+            if key.upper() == spec.isin or (spec.alias is not None and key.lower() == spec.alias):
+                return spec
+        names = ", ".join(spec.alias or spec.isin for spec in self.assets)
+        raise KeyError(f"no asset {ref!r} in the plan; use one of: {names}")
+
+    def label(self, isin: str) -> str:
+        """Alias, else name, else ISIN: how to show an asset in short."""
+        try:
+            spec = self.asset(isin)
+        except KeyError:
+            return isin
+        return spec.alias or spec.name or isin
 
     def to_portfolio(self, values: Mapping[str, float]) -> Portfolio:
         """Engine portfolio with these EUR values (missing ISINs are worth 0).
