@@ -10,7 +10,9 @@ The folder is, in order of precedence:
 3. ``~/.aquifer``.
 
 Each file can still be given on its own (``--plan``, ``--ledger``, ``--prices``),
-which overrides the one in the folder. :func:`init_workspace` creates a folder
+which overrides the one in the folder. The plan can also come from the
+``AQUIFER_PLAN`` environment variable, so it can live in a folder of its own: for
+example one mounted read-only in an agent's container. :func:`init_workspace` creates a folder
 with a commented plan template and empty files.
 """
 
@@ -23,9 +25,18 @@ from typing import Final
 
 from aquifer.io import LEDGER_COLUMNS, PRICE_COLUMNS
 
-__all__ = ["DEFAULT_HOME", "ENV_HOME", "PLAN_TEMPLATE", "Workspace", "init_workspace", "resolve_home"]
+__all__ = [
+    "DEFAULT_HOME",
+    "ENV_HOME",
+    "ENV_PLAN",
+    "PLAN_TEMPLATE",
+    "Workspace",
+    "init_workspace",
+    "resolve_home",
+]
 
 ENV_HOME: Final = "AQUIFER_HOME"
+ENV_PLAN: Final = "AQUIFER_PLAN"
 DEFAULT_HOME: Final = Path("~/.aquifer")
 PLAN_FILE: Final = "plan.toml"
 LEDGER_FILE: Final = "ledger.csv"
@@ -67,8 +78,10 @@ class Workspace:
         ledger: Path | None = None,
         prices: Path | None = None,
     ) -> Workspace:
-        """Files of the data folder, each one overridable."""
+        """Files of the data folder, each one overridable (the plan also by ``$AQUIFER_PLAN``)."""
         root = resolve_home(home)
+        if plan is None and os.environ.get(ENV_PLAN):
+            plan = Path(os.environ[ENV_PLAN]).expanduser()
         return cls(
             root,
             plan if plan is not None else root / PLAN_FILE,
@@ -157,7 +170,7 @@ def init_workspace(home: Path) -> list[Path]:
     existing = [p for p in files if p.exists()]
     if existing:
         raise FileExistsError(f"{existing[0]} already exists; nothing was written")
-    ws.home.mkdir(parents=True, exist_ok=True)
     for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     return list(files)

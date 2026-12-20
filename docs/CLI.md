@@ -15,7 +15,10 @@ The folder is, in order of precedence:
 2. the `AQUIFER_HOME` environment variable;
 3. `~/.aquifer`.
 
-`--plan`, `--ledger` and `--prices` still override single files.
+`--plan`, `--ledger` and `--prices` still override single files. The plan can also come
+from the `AQUIFER_PLAN` environment variable, which `--plan` overrides. This lets the plan
+live in its own folder, for example one mounted read-only for an agent
+([`MCP.md`](MCP.md)).
 
 ## First steps
 

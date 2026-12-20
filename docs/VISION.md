@@ -97,7 +97,7 @@ ETFs. It may be published for others and as a portfolio piece.
       if I sell this?" without recording anything.
     - The agent learns the files from `guide(topic)`, short texts written for a model. It
       can propose a plan change with `check_plan`, but only the investor applies it
-      (`aquifer plan apply`). In Docker, `plan.toml` is mounted read-only.
+      (`aquifer plan apply`). In Docker, the plan folder is mounted read-only (`AQUIFER_PLAN`).
 
 ## The original Phase 1 specification
 

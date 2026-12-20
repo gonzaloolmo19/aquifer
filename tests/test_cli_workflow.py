@@ -386,3 +386,20 @@ def test_plan_check_then_apply(home: Path, capsys: pytest.CaptureFixture[str]) -
     assert run(home, "plan", "apply", str(broken), "-y") == 2
     assert "must sum to 1" in capsys.readouterr().out
     assert "amount = 650.0" in (home / "plan.toml").read_text()
+
+
+def test_the_plan_can_live_in_its_own_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                             capsys: pytest.CaptureFixture[str]) -> None:
+    """As in Docker, with the plan in a folder mounted read-only."""
+    plan = tmp_path / "plan" / "plan.toml"
+    monkeypatch.setenv("AQUIFER_PLAN", str(plan))
+    assert main(["init", "--home", str(tmp_path / "data")]) == 0
+    assert plan.exists() and not (tmp_path / "data" / "plan.toml").exists()
+    plan.write_text(PLAN)
+    (tmp_path / "data" / "prices.csv").write_text(PRICES)
+    assert run(tmp_path / "data", "buy", "world", "1", "60", "-y") == 0
+    assert run(tmp_path / "data", "status") == 0
+    assert "world" in capsys.readouterr().out
+    other = tmp_path / "other.toml"
+    other.write_text(PLAN)
+    assert Workspace.locate(tmp_path, plan=other).plan == other

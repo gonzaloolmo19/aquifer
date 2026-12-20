@@ -96,47 +96,79 @@ source is found by itself.
 ## Hermes in Docker (for example on a NAS)
 
 With stdio, Hermes starts `aquifer` inside its own container. So aquifer must be installed
-**in that container**, and the data folder must be mounted there.
+**in that container**, and the data must be mounted there.
 
-**1. Mount the data folder.** In the container settings or the `docker-compose.yml` of
-Hermes, add a volume. The NAS path is an example:
+**1. Two folders on the NAS.** The paths are examples:
+
+```
+/volume1/docker/aquifer/
+├── data/   ledger.csv, prices.csv, config.toml, the venv   → read-write in the container
+└── plan/   plan.toml                                       → read-only in the container
+```
+
+The plan lives apart so it can be mounted read-only. Hermes has its own terminal and file
+tools, and without this it could edit `plan.toml` directly, bypassing aquifer and its
+checks. Mount the folder, not the file alone: replacing a file mounted on its own (as
+`aquifer plan apply` and many editors do) leaves the container seeing the old one.
+
+**2. Mount them** in the `docker-compose.yml` of Hermes, or in its container settings:
 
 ```yaml
 services:
   hermes:
+    environment:
+      - TZ=Europe/Madrid                          # local time for logs and cron
     volumes:
-      - /volume1/aquifer:/data/aquifer        # plan.toml, ledger.csv, prices.csv, config.toml
-      - /volume1/aquifer/plan.toml:/data/aquifer/plan.toml:ro   # the plan, read-only
+      - /volume1/docker/aquifer/data:/data/aquifer
+      - /volume1/docker/aquifer/plan:/data/aquifer-plan:ro
 ```
 
-**Why the second line.** Hermes has its own terminal and file tools. Without it, Hermes
-could edit `plan.toml` directly, bypassing aquifer and its checks. `:ro` makes the plan
-read-only inside the container, whatever the agent does. The rest of the folder must stay
-writable: aquifer writes the log, the prices and the proposals there. Apply a proposal from
-outside the container: from your computer through the NAS share, or with the NAS file
-manager.
+Recreate the container (`docker compose up -d`) so the mounts take effect.
 
-**2. Install aquifer without changing the image.** Put a virtual environment inside a
-mounted folder, so it survives updates of the Hermes image:
+**3. Install aquifer in a venv inside the data folder,** so it survives updates of the Hermes
+image. With a private repository, build the package on your computer and copy it over:
 
 ```
+# on your computer, in the repository
+pip wheel . --no-deps -w dist                       # dist/aquifer-0.1.0-py3-none-any.whl
+# copy that file to /volume1/docker/aquifer/data/ (through the NAS share)
+
+# on the NAS
 docker exec -it hermes sh
 python3 --version                                   # 3.11 or newer
 python3 -m venv /data/aquifer/.venv
-/data/aquifer/.venv/bin/pip install "aquifer[mcp] @ git+https://github.com/gonzaloolmo19/aquifer"
-/data/aquifer/.venv/bin/aquifer status --home /data/aquifer
+/data/aquifer/.venv/bin/pip install "/data/aquifer/aquifer-0.1.0-py3-none-any.whl[mcp]"
 ```
 
-- **From a local copy of the source,** for example copied to the NAS:
-  `pip install "/data/src/aquifer[mcp]"`.
-- **To update,** run the same `pip install` again with `--upgrade`.
+- **With a public repository,** pip can install from GitHub directly:
+  `pip install "aquifer[mcp] @ git+https://github.com/gonzaloolmo19/aquifer"`.
+- **To update,** build and copy the new file, then run
+  `pip install --force-reinstall --no-deps <file>`.
+- **If `python3 -m venv` fails,** the image lacks the venv module. Use a derived image, or
+  ask how to install it in that image.
 - **If an update of the Hermes image changes its Python version,** create the venv again:
   a venv is tied to the Python that created it.
-- A derived image (`FROM` the Hermes image plus a `RUN pip install ...`) also works, if you
-  prefer to rebuild.
 
-**3. Declare the server** in `~/.hermes/config.yaml`, inside the container. Hermes does not
-pass its own environment to MCP servers, so `AQUIFER_HOME` goes in `env`:
+**4. The data.** Create the files from inside the container, then move the plan to its folder
+from the NAS (inside the container the plan folder is read-only):
+
+```
+/data/aquifer/.venv/bin/aquifer init --home /data/aquifer
+# on the NAS, outside the container:
+mv /volume1/docker/aquifer/data/plan.toml /volume1/docker/aquifer/plan/
+```
+
+Edit `plan.toml` from your computer through the share, and set `timezone = "Europe/Madrid"`
+in `data/config.toml`. Then check it from the container:
+
+```
+export AQUIFER_HOME=/data/aquifer AQUIFER_PLAN=/data/aquifer-plan/plan.toml
+/data/aquifer/.venv/bin/aquifer status
+/data/aquifer/.venv/bin/aquifer fetch
+```
+
+**5. Declare the server** in `~/.hermes/config.yaml`, inside the container. Hermes does not
+pass its own environment to MCP servers, so the paths go in `env`:
 
 ```yaml
 mcp_servers:
@@ -145,10 +177,19 @@ mcp_servers:
     args: ["mcp"]                    # ["mcp", "--read-only"] to forbid writing
     env:
       AQUIFER_HOME: "/data/aquifer"
+      AQUIFER_PLAN: "/data/aquifer-plan/plan.toml"
 ```
 
 Then run `hermes mcp test aquifer`, or `/reload-mcp` in a chat. Hermes names the tools
 `mcp_aquifer_status`, `mcp_aquifer_recommend`, and so on.
+
+**Applying a plan proposal.** `check_plan` saves `plan.proposed.toml` in `data/`. Apply it
+from outside the container. Either copy it over `plan/plan.toml` (the NAS keeps no `.bak`
+then, so copy the old one first), or from your computer, with the share mounted:
+
+```
+aquifer plan apply <share>/data/plan.proposed.toml --home <share>/data --plan <share>/plan/plan.toml
+```
 
 ### Approving writes yourself (Hermes)
 
@@ -161,13 +202,13 @@ mcp_servers:
   aquifer:                           # everything but confirm, no questions
     command: "/data/aquifer/.venv/bin/aquifer"
     args: ["mcp"]
-    env: {AQUIFER_HOME: "/data/aquifer"}
+    env: {AQUIFER_HOME: "/data/aquifer", AQUIFER_PLAN: "/data/aquifer-plan/plan.toml"}
     tools:
       exclude: [confirm]
   aquifer_confirm:                   # only confirm, approved by you each time
     command: "/data/aquifer/.venv/bin/aquifer"
     args: ["mcp"]
-    env: {AQUIFER_HOME: "/data/aquifer"}
+    env: {AQUIFER_HOME: "/data/aquifer", AQUIFER_PLAN: "/data/aquifer-plan/plan.toml"}
     trust: untrusted
     tools:
       include: [confirm]
@@ -196,13 +237,15 @@ always give the same text. Scripts must live in `~/.hermes/scripts/`:
 ```sh
 # ~/.hermes/scripts/aquifer-month.sh
 #!/bin/sh
-AQUIFER_HOME=/data/aquifer exec /data/aquifer/.venv/bin/aquifer notify recommend --stdout --lang es
+export AQUIFER_HOME=/data/aquifer AQUIFER_PLAN=/data/aquifer-plan/plan.toml
+exec /data/aquifer/.venv/bin/aquifer notify recommend --stdout --lang es
 ```
 
 ```sh
 # ~/.hermes/scripts/aquifer-week.sh
 #!/bin/sh
-AQUIFER_HOME=/data/aquifer exec /data/aquifer/.venv/bin/aquifer notify check --stdout --lang es
+export AQUIFER_HOME=/data/aquifer AQUIFER_PLAN=/data/aquifer-plan/plan.toml
+exec /data/aquifer/.venv/bin/aquifer notify check --stdout --lang es
 ```
 
 ```
@@ -274,7 +317,7 @@ shell's `PATH`.
   - `--read-only`;
   - the Hermes approval of `confirm` described above.
 - **Agents with their own file tools,** like Hermes, could edit the files directly. The
-  read-only mount of `plan.toml` closes that for the plan. The log stays writable, so keep
+  read-only mount of the plan folder closes that for the plan. The log stays writable, so keep
   its `.bak` copy and, ideally, a backup of the folder ([`KNOWN_ISSUES.md`](KNOWN_ISSUES.md)
   N22).
 - **The lock between writers** (agent, bot, CLI) works when they share the folder on the
