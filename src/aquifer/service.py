@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import secrets
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -39,6 +40,7 @@ from aquifer.bookkeeping import (
     preview,
     simulate_sale,
 )
+from aquifer.bot.i18n import t
 from aquifer.bot.render import (
     render_batch,
     render_operation,
@@ -55,7 +57,7 @@ from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import Recommendation
 from aquifer.guide import guide as guide_text
 from aquifer.holdings import LedgerError, replay
-from aquifer.planning import check_plan
+from aquifer.planning import check_plan, current_plan
 from aquifer.io import (
     InputError,
     append_operations,
@@ -69,7 +71,7 @@ from aquifer.io import (
 )
 from aquifer.sources import Getter, update_prices, with_jumps_accepted
 from aquifer.tasks import run_task
-from aquifer.workspace import Workspace
+from aquifer.workspace import ENV_ROOT, Workspace, plan_changed
 
 __all__ = [
     "PENDING_FILE",
@@ -101,6 +103,12 @@ PROPOSAL_FILE: Final = "plan.proposed.toml"
 
 
 T = TypeVar("T")
+
+
+def _cli() -> str:
+    """The command that runs aquifer here: the launcher of a deployed folder, if any."""
+    root = os.environ.get(ENV_ROOT)
+    return f"{root}/bin/aquifer" if root else "aquifer"
 
 
 class ServiceError(ValueError):
@@ -385,7 +393,10 @@ class Service:
         """Value, gains, each asset against its target and band, and whether anything is due."""
         def run() -> Overview:
             plan, rec = self._recommend(0.0)
-            return Overview(summary=render_status("en", rec, plan), recommendation=rec)
+            summary = render_status("en", rec, plan)
+            if plan_changed(self.ws):
+                summary = t("en", "plan_changed") + "\n\n" + summary
+            return Overview(summary=summary, recommendation=rec)
         return self._guard(run)
 
     def recommend(self, amount: float | None = None) -> Overview:
@@ -408,6 +419,9 @@ class Service:
             report = run_task("check", self.ws, self._today(), get, pause=self.pause)
             rec, plan = report.recommendation, report.plan
             reasons: list[str] = []
+            if report.plan_changed:
+                reasons.append("plan.toml changed without `aquifer plan apply`; tell the "
+                               "investor, who should check it")
             if rec.has_transfers:
                 reasons.append("a transfer between funds is due")
             reasons.extend(f"large drift: {a.label}" for a in rec.drift_alerts)
@@ -488,7 +502,7 @@ class Service:
         If it is valid and ``save`` is true, it is saved as ``plan.proposed.toml``.
         """
         def run() -> PlanReview:
-            current = load_plan(self.ws.plan) if self.ws.plan.exists() else None
+            current = current_plan(self.ws.plan)
             result = check_plan(text, current, self._operations(), self._prices(),
                                 self._today())
             label = result.plan or current
@@ -512,9 +526,8 @@ class Service:
                 save_plan_text(text, path)
                 path.with_name(path.name + ".bak").unlink(missing_ok=True)
                 saved = str(path)
-                rows.append(f"Saved as {path.name}. The investor applies it with "
-                            f"`aquifer plan apply {path.name}`, or by replacing plan.toml "
-                            "with it.")
+                rows.append(f"Saved as {path.name}. To apply it, after the investor's yes: "
+                            f"`{_cli()} plan apply {path.name} -y`.")
             return PlanReview(valid=result.valid, problems=problems, changes=changes,
                               summary="\n".join(rows), recommendation=result.recommendation,
                               proposal_file=saved)

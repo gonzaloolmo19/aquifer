@@ -8,7 +8,10 @@ example). It writes a self-contained folder::
     install.sh         run once inside the container (and again after each update)
     requirements.txt   what install.sh installs in .venv
     data/              ledger, prices, config.toml: copied once, never overwritten
-    plan/plan.toml     the plan: copied once, never overwritten; mount it read-only
+    plan/plan.toml     the plan: the same; it can be mounted read-only
+
+(An untouched template counts as missing, so a folder first set up empty, for example by
+``scripts/hermes-install.sh``, still receives your data.)
 
 Running it again updates the code and leaves the data alone. No wheel or package
 index is needed for aquifer itself; ``install.sh`` downloads only its dependencies.
@@ -31,6 +34,7 @@ from typing import Final
 
 from aquifer.workspace import (
     CONFIG_TEMPLATE,
+    ENV_ROOT,
     LEDGER_TEMPLATE,
     PLAN_TEMPLATE,
     PRICES_TEMPLATE,
@@ -45,9 +49,6 @@ __all__ = [
     "insert_under",
     "setup_hermes",
 ]
-
-#: Set by the launcher: the deployed folder.
-ENV_ROOT: Final = "AQUIFER_ROOT"
 
 #: The dependencies, with the ``mcp`` extra (kept equal to pyproject.toml by a test).
 REQUIREMENTS: Final = ("numpy>=1.26", "pydantic>=2.7", "mcp>=2.4,<3")
@@ -105,8 +106,8 @@ def deploy(root: Path, ws: Workspace) -> Deployed:
     """Write or update a deployed folder at ``root`` from this installation and ``ws``.
 
     The code is always replaced. Each data file is copied from ``ws`` only if the
-    deployed folder lacks it (a template if ``ws`` lacks it too): the copy on the
-    server is the live one from then on.
+    deployed folder lacks it or holds an untouched template (a template is written if
+    ``ws`` lacks it too): the copy on the server is the live one from then on.
     """
     root = root.expanduser().resolve()
     package = Path(__file__).resolve().parent
@@ -128,7 +129,10 @@ def deploy(root: Path, ws: Workspace) -> Deployed:
     for name, source, template in files:
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        if target.exists():
+        replaceable = (target.exists() and source.exists()
+                       and target.read_text(encoding="utf-8") == template
+                       and source.read_text(encoding="utf-8-sig") != template)
+        if target.exists() and not replaceable:
             done.append((name, "kept"))
         elif source.exists():
             shutil.copyfile(source, target)

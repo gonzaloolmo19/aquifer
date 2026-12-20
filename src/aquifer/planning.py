@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from aquifer.advice import recommend
@@ -19,9 +20,20 @@ from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import Recommendation
 from aquifer.holdings import LedgerError
-from aquifer.io import InputError, parse_plan
+from aquifer.io import InputError, load_plan, parse_plan
 
-__all__ = ["PlanCheck", "check_plan", "plan_changes"]
+__all__ = ["PlanCheck", "check_plan", "current_plan", "plan_changes"]
+
+
+def current_plan(path: Path) -> Plan | None:
+    """The plan in force, or ``None`` if there is none or it does not load (a fresh template).
+
+    A proposal can then replace a template: there is simply nothing to compare it with.
+    """
+    try:
+        return load_plan(path)
+    except (FileNotFoundError, InputError):
+        return None
 
 
 @dataclass(frozen=True, slots=True)

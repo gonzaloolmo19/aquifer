@@ -357,7 +357,7 @@ def solve_capped_waterfilling(
 
     n = d.size
     if b == 0.0:
-        return np.zeros(n), float(-d.max())
+        return np.zeros(n), float(-np.max(d))
 
     capacity = math.fsum(cap)
     if capacity <= b:

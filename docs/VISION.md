@@ -96,8 +96,12 @@ ETFs. It may be published for others and as a portfolio piece.
     - A sale simulation (`aquifer tax`, `/impuestos`, `estimate_sale`) answers "how much tax
       if I sell this?" without recording anything.
     - The agent learns the files from `guide(topic)`, short texts written for a model. It
-      can propose a plan change with `check_plan`, but only the investor applies it
-      (`aquifer plan apply`). In Docker, the plan folder is mounted read-only (`AQUIFER_PLAN`).
+      can propose a plan change with `check_plan`. It is applied only with
+      `aquifer plan apply`, by the investor or at their request.
+    - Hermes installs aquifer itself, with `scripts/hermes-install.sh` (2026-12-20). The
+      investor chose this simplicity over a read-only mount of the plan. A plan changed
+      without `plan apply` is reported until accepted (`plan.sha256`); the mount stays
+      optional.
 
 ## The original Phase 1 specification
 

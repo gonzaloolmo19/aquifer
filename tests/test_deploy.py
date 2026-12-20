@@ -70,6 +70,17 @@ def test_deploy_without_data_writes_templates(tmp_path: Path) -> None:
     assert (tmp_path / "nas" / "plan" / "plan.toml").exists()
 
 
+def test_untouched_templates_are_replaced_by_real_data(tmp_path: Path) -> None:
+    """Hermes installed first (templates), then the investor deploys from the computer."""
+    nas = tmp_path / "nas"
+    deploy(nas, Workspace.locate(tmp_path / "nothing"))
+    (nas / "data" / "config.toml").write_text("# edited on the NAS\n")
+    done = dict(deploy(nas, source(tmp_path)).files)
+    assert done["plan/plan.toml"] == "copied" and done["data/prices.csv"] == "copied"
+    assert done["data/config.toml"] == "kept"
+    assert (nas / "plan" / "plan.toml").read_text() == PLAN
+
+
 def test_the_launcher_needs_no_environment(tmp_path: Path) -> None:
     nas = tmp_path / "nas"
     deploy(nas, source(tmp_path))

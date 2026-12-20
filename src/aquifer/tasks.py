@@ -3,7 +3,7 @@
 * ``recommend``: refresh prices, then the orders for the plan's contribution.
 * ``check``: refresh prices, then decide whether anything needs attention:
   a transfer due with no new cash, a large drift, a price that failed or was held
-  back, or a transfer in transit for too long.
+  back, a transfer in transit for too long, or a plan edited without ``plan apply``.
 
 Both write the refreshed prices (with the usual checks and backup) and never
 the operations log.
@@ -22,7 +22,7 @@ from aquifer.holdings import LedgerError, PendingTransfer, replay
 from aquifer.io import load_ledger, load_plan, load_prices, save_prices
 from aquifer.sources import Getter, PriceUpdate, update_prices
 from aquifer.valuation import PENDING_WARN_DAYS
-from aquifer.workspace import Workspace
+from aquifer.workspace import Workspace, plan_changed
 
 __all__ = ["Report", "TaskName", "run_task"]
 
@@ -40,6 +40,7 @@ class Report:
             cash (``check``).
         prices: The price refresh, if one was made.
         stale_transfers: Transfers in transit for more than ``PENDING_WARN_DAYS``.
+        plan_changed: ``plan.toml`` changed without ``aquifer plan apply`` or ``plan accept``.
     """
 
     task: TaskName
@@ -47,6 +48,7 @@ class Report:
     recommendation: Recommendation
     prices: PriceUpdate | None
     stale_transfers: tuple[PendingTransfer, ...]
+    plan_changed: bool = False
 
     @property
     def needs_attention(self) -> bool:
@@ -56,6 +58,7 @@ class Report:
             rec.has_transfers
             or rec.drift_alerts
             or self.stale_transfers
+            or self.plan_changed
             or (self.prices is not None and (self.prices.failed or self.prices.kept))
         )
 
@@ -81,6 +84,7 @@ def run_task(
         InputError: A data file is invalid.
     """
     plan = load_plan(ws.plan)
+    changed = plan_changed(ws)
     stored = load_prices(ws.prices) if ws.prices.exists() else ()
     update: PriceUpdate | None = None
     if get is not None:
@@ -96,4 +100,4 @@ def run_task(
     except LedgerError as err:
         raise ledger.locate(err) from None
     stale = tuple(p for p in pending if (today - p.date).days > PENDING_WARN_DAYS)
-    return Report(task, plan, rec, update, stale)
+    return Report(task, plan, rec, update, stale, changed)

@@ -15,6 +15,7 @@ Data commands work on a data folder (``--home``, ``$AQUIFER_HOME`` or
 * ``tax ASSET [UNITS] [--eur AMOUNT]``: gain and tax of a sale, without recording it.
 * ``plan check FILE``, ``plan apply FILE``: check a proposed plan against the data,
   then replace ``plan.toml`` with it (after a confirmation; the old one is kept as ``.bak``).
+  ``plan accept``: take a hand-edited ``plan.toml`` as approved (see ``plan_changed``).
 * ``holdings``: lots and cost basis. ``schema``: JSON Schemas of the formats.
 * ``notify recommend|check``: run a scheduled task once and send the message to
   Telegram (or print it with ``--stdout``), for cron, systemd timers or agents.
@@ -73,10 +74,10 @@ from aquifer.io import (
     save_recommendation,
 )
 from aquifer.sources import DEFAULT_MAX_JUMP, Getter, PriceUpdate, http_get, update_prices
-from aquifer.planning import check_plan
+from aquifer.planning import check_plan, current_plan
 from aquifer.service import Service
 from aquifer.tasks import run_task
-from aquifer.workspace import Workspace, init_workspace, resolve_home
+from aquifer.workspace import Workspace, init_workspace, plan_changed, resolve_home, seal_plan
 
 __all__ = ["format_sale", "format_update", "main"]
 
@@ -200,7 +201,7 @@ def _parser() -> argparse.ArgumentParser:
     tax.add_argument("--as-of", type=_date, default=None, help="date (default: today)")
 
     plan_cmd = sub.add_parser("plan", help="check or apply a proposed plan file")
-    psub = plan_cmd.add_subparsers(dest="action", required=True, metavar="check|apply")
+    psub = plan_cmd.add_subparsers(dest="action", required=True, metavar="check|apply|accept")
     for action, about in (("check", "validate a proposed plan and show what it changes"),
                           ("apply", "replace plan.toml with a proposed plan, after checking")):
         cmd = psub.add_parser(action, parents=[_files()], help=about)
@@ -209,6 +210,8 @@ def _parser() -> argparse.ArgumentParser:
                               "too, e.g. plan.proposed.toml)")
         if action == "apply":
             cmd.add_argument("-y", "--yes", action="store_true", help="apply without asking")
+    psub.add_parser("accept", parents=[_files(ledger=False, prices=False)],
+                    help="take plan.toml as it is now, after editing it by hand")
 
     hold = sub.add_parser("holdings", parents=[_files(plan=False, prices=False)],
                           help="lots, cost basis and transfers in transit")
@@ -243,6 +246,7 @@ def _parser() -> argparse.ArgumentParser:
                             help="copy aquifer and the data to a folder for an agent's "
                                  "container (e.g. a NAS share)")
     deploy.add_argument("target", type=Path, help="the folder, as this computer sees it")
+    deploy.add_argument("--no-hint", action="store_true", help=argparse.SUPPRESS)
     sub.add_parser("setup-hermes",
                    help="inside the container: connect a deployed folder to Hermes")
 
@@ -268,6 +272,10 @@ def _require(path: Path, what: str) -> Path:
 
 # --------------------------------------------------------------------------- commands
 
+PLAN_CHANGED = ("warning: plan.toml changed without `aquifer plan apply`. If you changed it, "
+                "run `aquifer plan accept`; if not, check it (the previous version may be in "
+                "plan.toml.bak).")
+
 DEPLOY_STATES = {
     "copied": "copied from this computer",
     "kept": "kept (the copy there is the live one)",
@@ -275,14 +283,9 @@ DEPLOY_STATES = {
 }
 
 DEPLOY_NEXT = """
-Next, on the NAS:
-1. Mount the folder in the Hermes container (docker-compose.yml, under volumes),
-   with this folder's path on the NAS on the left, then `docker compose up -d`:
-     - /volume1/docker/aquifer:/data/aquifer
-     - /volume1/docker/aquifer/plan:/data/aquifer/plan:ro
-2. docker exec hermes sh /data/aquifer/install.sh
-
-To update aquifer later: `aquifer deploy` again, then step 2."""
+Next, inside the agent's container, or ask Hermes to run it:
+  sh <this folder, as the container sees it>/install.sh
+It installs the dependencies and connects aquifer to Hermes. See docs/MCP.md."""
 
 
 def _init(args: argparse.Namespace) -> int:
@@ -305,6 +308,8 @@ def _status(args: argparse.Namespace) -> int:
     except LedgerError as err:
         raise ledger.locate(err) from None
     print(_named(plan, format_status(rec, plan)))
+    if plan_changed(ws):
+        print("\n" + PLAN_CHANGED)
     return 0
 
 
@@ -443,7 +448,8 @@ def _deploy(args: argparse.Namespace) -> int:
     print(f"Deployed to {done.root}: code updated.")
     for name, what in done.files:
         print(f"  {name:<18} {DEPLOY_STATES[what]}")
-    print(DEPLOY_NEXT)
+    if not args.no_hint:
+        print(DEPLOY_NEXT)
     return 0
 
 
@@ -455,6 +461,13 @@ def _setup_hermes() -> int:
     for line in setup_hermes(Path(root)):
         print(line)
     print("\nDone. Restart Hermes, or send /reload-mcp in a chat.")
+    ws = Workspace.locate()
+    try:
+        load_plan(ws.plan)
+    except (InputError, OSError):
+        print(f"\nYour plan is still the template. Write yours in {ws.plan}: by hand, by asking "
+              "Hermes to help (it drafts and checks it), or with `aquifer deploy` from a "
+              "computer that has it.")
     return 0
 
 
@@ -636,11 +649,16 @@ def _tax(args: argparse.Namespace) -> int:
 
 def _plan_cmd(args: argparse.Namespace, ask: Ask) -> int:
     ws = _workspace(args)
+    if args.action == "accept":
+        load_plan(_require(ws.plan, "plan"))
+        seal_plan(ws)
+        print(f"{ws.plan} accepted as it is now.")
+        return 0
     file: Path = args.file
     if not file.exists() and not file.is_absolute() and (ws.home / file).exists():
         file = ws.home / file
     text = _require(file, "proposed plan").read_text(encoding="utf-8-sig")
-    current = load_plan(ws.plan) if ws.plan.exists() else None
+    current = current_plan(ws.plan)
     ledger = load_ledger(ws.ledger) if ws.ledger.exists() else None
     prices = load_prices(ws.prices) if ws.prices.exists() else ()
     result = check_plan(text, current, ledger.operations if ledger else (), prices,
@@ -668,6 +686,7 @@ def _plan_cmd(args: argparse.Namespace, ask: Ask) -> int:
         print("Cancelled: nothing written.")
         return 1
     backup = save_plan_text(text, ws.plan)
+    seal_plan(ws)
     print(f"Written {ws.plan}" + (f" (previous copy: {backup.name})" if backup else ""))
     return 0
 

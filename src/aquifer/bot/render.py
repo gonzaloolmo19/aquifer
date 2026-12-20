@@ -145,6 +145,8 @@ def render_report(lang: Language, report: Report) -> str:
           target=plan.label(p.target), date=_date(lang, p.date))
         for p in report.stale_transfers
     ]
+    if report.plan_changed:
+        stale.insert(0, t(lang, "plan_changed"))
     if report.task == "recommend":
         rows = [render_recommendation(lang, rec, plan)]
         rows.extend(stale)

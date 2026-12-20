@@ -59,12 +59,13 @@ aquifer buy scv 12.5 1040     # record what you executed: units, then EUR paid w
 | `tax ASSET UNITS` / `tax ASSET --eur EUR` | Gain and estimated tax of a sale, without recording it (FIFO, counting what you already realised this year) |
 | `plan check FILE` | Validate a proposed plan against your data: problems, changes, this month's orders under it |
 | `plan apply FILE` | The same, then replace `plan.toml` with it after asking (old copy in `plan.toml.bak`) |
+| `plan accept` | Take a hand-edited `plan.toml` as approved; until then `status` and the reminders say it changed without `plan apply` |
 | `holdings` | Lots with acquisition date and cost |
 | `schema --out DIR` | JSON Schemas of the file formats |
 | `notify recommend\|check` | Run a scheduled task once and send its message to Telegram, or print it with `--stdout` ([`BOT.md`](BOT.md)) |
 | `bot` | The Telegram bot, with its own schedule; `bot setup` finds your chat id ([`BOT.md`](BOT.md)) |
 | `mcp` | The MCP server for agents, over stdio; `--read-only` to forbid writing ([`MCP.md`](MCP.md)) |
-| `deploy DIR` | Copy aquifer and the data to a folder an agent's container mounts, such as a NAS share; the data is copied only once ([`MCP.md`](MCP.md)) |
+| `deploy DIR` | Copy aquifer and the data to an agent's folder, such as one on a NAS share. The data is copied only where the folder has none or an untouched template ([`MCP.md`](MCP.md)) |
 | `setup-hermes` | Inside the container, run by the deployed `install.sh`: connect aquifer to Hermes |
 
 Recording commands accept `--date YYYY-MM-DD` (default today) and `--note TEXT`.

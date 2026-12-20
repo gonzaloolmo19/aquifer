@@ -57,9 +57,10 @@ Rules:
 4. aquifer does not advise selling ETFs to rebalance, because the sale is taxed; a large
    drift alert is information for the investor, not an order. Fund-to-fund transfers
    (traspasos) are tax-free in Spain and are advised when a band is breached.
-5. The plan (assets and targets) is read-only. To help change it, read guide("plan"),
-   draft the complete new plan.toml, call check_plan, show the investor the changes and
-   problems, and tell them how to apply it. Never edit the investor's files directly.
+5. The plan (assets and targets) changes only through `aquifer plan apply`. To help change
+   it, read guide("plan"), draft the complete new plan.toml, call check_plan, and show the
+   investor the changes and problems. Apply it only if they then ask you to and you have a
+   terminal, with the command check_plan gives. Never edit the investor's files directly.
 6. When unsure how something works, call guide (topics: overview, plan, operations, taxes,
    prices, reminders) before answering.
 

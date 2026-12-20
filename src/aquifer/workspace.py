@@ -14,10 +14,15 @@ which overrides the one in the folder. The plan can also come from the
 ``AQUIFER_PLAN`` environment variable, so it can live in a folder of its own: for
 example one mounted read-only in an agent's container. :func:`init_workspace` creates a folder
 with a commented plan template and empty files.
+
+:func:`plan_changed` notices a plan edited without ``aquifer plan apply`` (by hand, or by an
+agent with file tools): the folder keeps the SHA-256 of the plan last applied or accepted.
+It detects, it does not prevent: whoever can write the plan can also rewrite the seal.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,14 +34,21 @@ __all__ = [
     "DEFAULT_HOME",
     "ENV_HOME",
     "ENV_PLAN",
+    "ENV_ROOT",
     "PLAN_TEMPLATE",
     "Workspace",
     "init_workspace",
+    "plan_changed",
     "resolve_home",
+    "seal_plan",
 ]
 
 ENV_HOME: Final = "AQUIFER_HOME"
 ENV_PLAN: Final = "AQUIFER_PLAN"
+#: Set by the launcher of a deployed folder (:mod:`aquifer.deploy`): that folder.
+ENV_ROOT: Final = "AQUIFER_ROOT"
+#: Holds the SHA-256 of the plan as last applied or accepted.
+SEAL_FILE: Final = "plan.sha256"
 DEFAULT_HOME: Final = Path("~/.aquifer")
 PLAN_FILE: Final = "plan.toml"
 LEDGER_FILE: Final = "ledger.csv"
@@ -69,6 +81,10 @@ class Workspace:
     @property
     def state(self) -> Path:
         return self.home / STATE_FILE
+
+    @property
+    def seal(self) -> Path:
+        return self.home / SEAL_FILE
 
     @classmethod
     def locate(
@@ -174,3 +190,35 @@ def init_workspace(home: Path) -> list[Path]:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     return list(files)
+
+
+def _digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def seal_plan(ws: Workspace) -> None:
+    """Record the current plan as the approved one (after ``plan apply`` or ``plan accept``)."""
+    ws.seal.parent.mkdir(parents=True, exist_ok=True)
+    ws.seal.write_text(_digest(ws.plan) + "\n", encoding="utf-8")
+
+
+def plan_changed(ws: Workspace) -> bool:
+    """Whether the plan differs from the one last applied or accepted.
+
+    Call it only after the plan loaded without errors. With no seal yet, the current plan
+    is sealed and taken as approved: a template is never sealed, since it does not load.
+    A folder where the seal cannot be written reports no change.
+    """
+    try:
+        digest = _digest(ws.plan)
+    except FileNotFoundError:
+        return False
+    try:
+        sealed = ws.seal.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        try:
+            seal_plan(ws)
+        except OSError:
+            pass
+        return False
+    return sealed != digest

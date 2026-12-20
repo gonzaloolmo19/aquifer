@@ -37,6 +37,9 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         # check
         "check_head": "🔎 Check · {date}",
         "check_ok": "✅ Nothing needs attention.",
+        "plan_changed": "⚠️ plan.toml changed without `aquifer plan apply`. If you changed it, "
+                        "run `aquifer plan accept`; if not, check it (the previous version may "
+                        "be in plan.toml.bak).",
         "stale_transfer": "⏳ Transfer of {amount} EUR from {source} to {target} pending since "
                           "{date}: record it with /transfer in when it arrives.",
         # prices
@@ -154,6 +157,9 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "unresolved": "Siguen fuera de banda tras las órdenes: {labels}",
         "check_head": "🔎 Revisión · {date}",
         "check_ok": "✅ Nada requiere atención.",
+        "plan_changed": "⚠️ plan.toml ha cambiado sin pasar por `aquifer plan apply`. Si lo "
+                        "cambiaste tú, ejecuta `aquifer plan accept`; si no, revísalo (la versión "
+                        "anterior puede estar en plan.toml.bak).",
         "stale_transfer": "⏳ Traspaso de {amount} € de {source} a {target} pendiente desde "
                           "{date}: regístralo con /traspaso entrada cuando llegue.",
         "prices_summary": "💶 Precios: {updated} actualizados, {unchanged} sin cambios.",

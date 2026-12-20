@@ -28,7 +28,7 @@ How it decides:
   A large drift is reported as an alert for the investor to judge.
 
 Files, in the data folder (AQUIFER_HOME, default ~/.aquifer):
-- plan.toml: what to hold. Edited by the investor; read-only for agents (topic "plan").
+- plan.toml: what to hold. Changed by the investor, or by `aquifer plan apply` (topic "plan").
 - ledger.csv: every operation, appended (topic "operations").
 - prices.csv: the latest price of each asset (topic "prices").
 - config.toml: settings of the Telegram bot and of `aquifer notify` (topic "reminders").
@@ -36,9 +36,10 @@ The same data is reachable through the CLI (`aquifer ...`), the Telegram bot and
 """
 
 _PLAN = """\
-plan.toml describes what the investor wants to hold. Agents cannot write it. To change it:
-draft the complete new file, call check_plan with it, show the investor what changes, and
-let them apply it (they replace the file, or run `aquifer plan apply plan.proposed.toml`).
+plan.toml describes what the investor wants to hold. Agents never edit it. To change it:
+draft the complete new file, call check_plan with it, and show the investor what changes.
+The investor applies it, or asks you to: check_plan gives the `aquifer plan apply` command.
+A plan edited any other way is reported by status and check until the investor accepts it.
 
 Example:
 

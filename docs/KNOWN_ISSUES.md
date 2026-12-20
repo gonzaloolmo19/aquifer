@@ -637,14 +637,18 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
   the data folder is reachable, such an agent could edit `plan.toml` or `ledger.csv`
   directly. That skips the checks, the previews, `--read-only` and the read-only plan.
 - **Mitigation:**
-  - `docs/MCP.md` mounts the plan folder read-only (`:ro`) in the agent's container.
   - The server instructions tell the agent never to edit the investor's files directly.
+  - A plan changed without `aquifer plan apply` is reported by `status`, `check` and the
+    weekly reminder until `aquifer plan accept` (`plan.sha256`). An agent could rewrite
+    that file too, so this catches mistakes, not a determined attack.
+  - `docs/MCP.md` offers a read-only mount of the plan folder, the only real guarantee.
+    It is optional: Hermes installs aquifer in its own data folder, for simplicity.
 - **Remaining:** the log and the prices must stay writable for aquifer. Their `.bak` copy
   keeps only the previous version, so a backup of the data folder is advisable.
 
 
 ### N23 — `setup-hermes` has not run against a real Hermes · Low · Open
-- **Problem:** `aquifer setup-hermes`, run by the deployed `install.sh`, uses
+- **Problem:** `aquifer setup-hermes`, run by `install.sh` and `scripts/hermes-install.sh`, uses
   `hermes cron list`, `hermes cron create ... --no-agent --script`, and
   `hermes mcp test`, with flags taken from the Hermes documentation. Hermes 1.0
   (December 2026) changed its MCP commands, so the flags may differ by version. The tests
@@ -652,6 +656,14 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
 - **Effect:** at worst a cron job is not created. The step then prints the command to run
   by hand, and the MCP declaration in `config.yaml` (plain text) still works.
 - **To close:** run `install.sh` once on the real NAS and adjust.
+
+### N24 — A proposal could not replace the template plan · Medium · Fixed
+- **Problem:** `plan check`, `plan apply` and the MCP `check_plan` loaded the current plan
+  to compare with. Right after `aquifer init`, or a Hermes install, that plan is a template
+  without assets, which does not load. So the first real plan could not be applied: every
+  attempt failed with "assets: Field required".
+- **Fix:** `planning.current_plan` treats a plan that does not load as no plan, so there is
+  nothing to compare with.
 
 ### N19 — A guided recording in progress is lost on restart · Low · By design
 The bot keeps the offers of orders in `bot_state.json`, so the *I've executed these* button
