@@ -12,10 +12,12 @@ Data commands work on a data folder (``--home``, ``$AQUIFER_HOME`` or
   after a preview and a confirmation (``--yes`` skips the question).
 * ``undo``: remove the last recorded operation.
 * ``history``: the last operations.
+* ``tax ASSET [UNITS] [--eur AMOUNT]``: gain and tax of a sale, without recording it.
 * ``holdings``: lots and cost basis. ``schema``: JSON Schemas of the formats.
 * ``notify recommend|check``: run a scheduled task once and send the message to
   Telegram (or print it with ``--stdout``), for cron, systemd timers or agents.
 * ``bot``: the Telegram bot, with its own schedule; ``bot setup`` finds your chat id.
+* ``mcp``: the MCP server for agents, over stdio (needs ``aquifer[mcp]``).
 
 Exit codes: 0 success; 1 nothing done (cancelled), or ``fetch`` needs a look
 (an asset could not be priced, or its new price was held back); 2 invalid input
@@ -33,7 +35,15 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from aquifer.advice import format_recommendation, format_status, recommend
-from aquifer.bookkeeping import OperationError, Preview, make_operation, pending_source, preview
+from aquifer.bookkeeping import (
+    OperationError,
+    Preview,
+    SaleSimulation,
+    make_operation,
+    pending_source,
+    preview,
+    simulate_sale,
+)
 from aquifer.bot.app import Bot, discover_chats
 from aquifer.bot.render import render_report
 from aquifer.bot.telegram import Telegram, TelegramError
@@ -57,10 +67,11 @@ from aquifer.io import (
     save_recommendation,
 )
 from aquifer.sources import DEFAULT_MAX_JUMP, Getter, PriceUpdate, http_get, update_prices
+from aquifer.service import Service
 from aquifer.tasks import run_task
 from aquifer.workspace import Workspace, init_workspace, resolve_home
 
-__all__ = ["format_update", "main"]
+__all__ = ["format_sale", "format_update", "main"]
 
 #: Seconds between assets when fetching, to be polite to the websites.
 FETCH_PAUSE = 1.0
@@ -174,6 +185,13 @@ def _parser() -> argparse.ArgumentParser:
                              help="the last recorded operations")
     history.add_argument("-n", type=int, default=10, help="how many (default 10)")
 
+    tax = sub.add_parser("tax", parents=[_files()],
+                         help="gain and estimated tax of a sale, without recording it")
+    tax.add_argument("asset", help="alias or ISIN")
+    tax.add_argument("units", nargs="?", type=_number, default=None, help="units to sell")
+    tax.add_argument("--eur", type=_number, default=None, help="... or the EUR to sell")
+    tax.add_argument("--as-of", type=_date, default=None, help="date (default: today)")
+
     hold = sub.add_parser("holdings", parents=[_files(plan=False, prices=False)],
                           help="lots, cost basis and transfers in transit")
     hold.add_argument("--as-of", type=_date, default=None, help="date (default: everything)")
@@ -197,6 +215,11 @@ def _parser() -> argparse.ArgumentParser:
                           "the bot")
     bot.add_argument("--wait", type=int, default=120,
                      help="setup: seconds to wait for a message (default 120)")
+
+    mcp = sub.add_parser("mcp", parents=[_files()],
+                         help="serve the MCP tools for agents over stdio (needs aquifer[mcp])")
+    mcp.add_argument("--read-only", action="store_true",
+                     help="only the reading tools: no price update, nothing recorded")
 
     schema = sub.add_parser("schema", help="write the JSON Schemas of every file format")
     schema.add_argument("--out", type=Path, required=True, help="output directory")
@@ -361,6 +384,19 @@ def _bot(args: argparse.Namespace) -> int:
     return 0
 
 
+def _mcp(args: argparse.Namespace) -> int:
+    ws = _workspace(args)
+    config = load_config(ws.config)
+    try:
+        from aquifer import mcp_server
+    except ImportError:
+        raise InputError(['the MCP server needs the optional extra: pip install "aquifer[mcp]"'])
+    # stdout carries the protocol: nothing else may be printed there.
+    service = Service(ws, config.now, None if args.read_only else http_get, pause=FETCH_PAUSE)
+    mcp_server.run(service, read_only=args.read_only)
+    return 0
+
+
 #: Asks a yes/no question; replaced in tests.
 Ask = Callable[[str], bool]
 
@@ -511,6 +547,32 @@ def _history(args: argparse.Namespace) -> int:
     return 0
 
 
+def format_sale(plan: Plan, sim: SaleSimulation) -> str:
+    """Plain-text result of :func:`~aquifer.bookkeeping.simulate_sale`."""
+    rows = [
+        f"Selling {sim.units:,.6g} of {sim.held:,.6g} units of {plan.label(sim.isin)} at "
+        f"{sim.price:,.4f} EUR (price of {sim.price_date}): {sim.proceeds:,.2f} EUR",
+        f"  Cost of those units, oldest first: {sim.cost:,.2f} EUR",
+        f"  Gain: {sim.gain:+,.2f} EUR (already realised this year: {sim.prior_gain:+,.2f})",
+        f"  Estimated extra tax: {sim.tax:,.2f} EUR ({sim.effective_rate:.1%} of the sale)",
+    ]
+    rows.extend(f"  ! {n}" for n in sim.notes)
+    return "\n".join(rows)
+
+
+def _tax(args: argparse.Namespace) -> int:
+    ws = _workspace(args)
+    plan = load_plan(_require(ws.plan, "plan"))
+    ledger = load_ledger(_require(ws.ledger, "operations log"))
+    prices = load_prices(ws.prices) if ws.prices.exists() else ()
+    if (args.units is None) == (args.eur is None):
+        raise OperationError("give the units to sell, or --eur with the amount")
+    sim = simulate_sale(plan, ledger.operations, prices, args.asset,
+                        args.as_of or dt.date.today(), units=args.units, amount=args.eur)
+    print(plan.named(format_sale(plan, sim)))
+    return 0
+
+
 def _holdings(args: argparse.Namespace) -> int:
     ws = _workspace(args)
     ledger = load_ledger(_require(ws.ledger, "operations log"))
@@ -553,10 +615,14 @@ def main(argv: Sequence[str] | None = None, ask: Ask = _ask) -> int:
             return _history(args)
         if args.command == "holdings":
             return _holdings(args)
+        if args.command == "tax":
+            return _tax(args)
         if args.command == "notify":
             return _notify(args)
         if args.command == "bot":
             return _bot(args)
+        if args.command == "mcp":
+            return _mcp(args)
         for path in export_schemas(args.out):
             print(path)
         return 0

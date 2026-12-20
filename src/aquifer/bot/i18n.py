@@ -88,6 +88,7 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                 "/transfer out|in … – record a fund transfer\n"
                 "/undo – remove the last operation\n"
                 "/history – last operations\n"
+                "/tax ASSET UNITS|EUR – tax of a sale, without recording it\n"
                 "Assets: {assets}",
         "kind_buy": "buy",
         "kind_sell": "sell",
@@ -103,6 +104,12 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "menu_transfer": "record a fund transfer",
         "menu_undo": "remove the last operation",
         "menu_history": "last operations",
+        "menu_tax": "tax of a sale, without recording it",
+        "usage_tax": "Usage: /tax ASSET UNITS, or /tax ASSET 1000 EUR",
+        "tax_result": "🧾 Selling {units} of {held} units of {label} at {price} EUR ({date}): "
+                      "{proceeds} EUR\nCost of those units, oldest first: {cost} EUR\n"
+                      "Gain: {gain} EUR (already realised this year: {prior})\n"
+                      "Estimated extra tax: {tax} EUR ({rate} of the sale)",
         # guided recording
         "flow_executed": "✅ I've executed these",
         "flow_arrived": "📥 A transfer arrived",
@@ -195,6 +202,7 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                 "/traspaso salida|entrada … – registra un traspaso\n"
                 "/deshacer – elimina la última operación\n"
                 "/historial – últimas operaciones\n"
+                "/impuestos ACTIVO PARTICIPACIONES|EUROS – impuestos de una venta\n"
                 "Activos: {assets}",
         "kind_buy": "compra",
         "kind_sell": "venta",
@@ -210,6 +218,12 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "menu_transfer": "registra un traspaso entre fondos",
         "menu_undo": "elimina la última operación",
         "menu_history": "últimas operaciones",
+        "menu_tax": "impuestos de una venta, sin registrarla",
+        "usage_tax": "Uso: /impuestos ACTIVO PARTICIPACIONES, o /impuestos ACTIVO 1000 €",
+        "tax_result": "🧾 Vender {units} de {held} participaciones de {label} a {price} € "
+                      "({date}): {proceeds} €\nCoste de esas participaciones, las más antiguas "
+                      "primero: {cost} €\nPlusvalía: {gain} € (ya realizada este año: {prior})\n"
+                      "Impuesto adicional estimado: {tax} € ({rate} de la venta)",
         "flow_executed": "✅ Ya lo he ejecutado",
         "flow_arrived": "📥 Ha llegado un traspaso",
         "flow_skip": "⏭ Omitir",

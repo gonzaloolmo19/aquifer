@@ -16,7 +16,7 @@ ETFs. It may be published for others and as a portfolio piece.
 | 1. Mathematical engine | Deterministic core with no I/O: waterfilling, bands, joint rebalancing, invariants | Closed for now (2026-12-18); deferred items in [`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) |
 | 2. Schemas and data contracts | What a portfolio, a holding, a price and a plan look like, and how they are validated | Built (2026-12-18): [`DATA.md`](DATA.md) |
 | 3. Data acquisition | Prices and NAVs, kept strictly apart from the calculation | Built (2026-12-18): `aquifer fetch`, [`DATA.md`](DATA.md#fetching-prices-aquifer-fetch) |
-| 4. Orchestration | A comfortable CLI, an MCP server for agents, and a Telegram bot with its own schedule | CLI and Telegram bot built (2026-12-19): [`CLI.md`](CLI.md), [`BOT.md`](BOT.md). MCP next |
+| 4. Orchestration | A comfortable CLI, an MCP server for agents, and a Telegram bot with its own schedule | Built (2026-12-20): [`CLI.md`](CLI.md), [`BOT.md`](BOT.md), [`MCP.md`](MCP.md) |
 
 ## Design decisions
 
@@ -82,6 +82,19 @@ ETFs. It may be published for others and as a portfolio piece.
     - Guided recording: an "I've executed these" button asks for the real units and amount of
       each advised order, then records them all after one confirmation. Arrivals of fund
       transfers have their own button.
+
+17. MCP server (2026-12-20):
+    - stdio only: the agent starts `aquifer mcp`, so no port is opened. The first target is
+      Hermes in Docker on a NAS, but any MCP client works.
+    - The official SDK is an optional extra (`aquifer[mcp]`). No prompts or resources: the
+      guidance lives in the server instructions and the tool descriptions, which every
+      client reads.
+    - Writes take two steps (preview, then `confirm(token)`), and `--read-only` removes them.
+      The plan is read-only for agents.
+    - The agent is not proactive: Hermes cron sends the reminders (script-only jobs running
+      `aquifer notify`), and the agent records what the investor reports.
+    - A sale simulation (`aquifer tax`, `/impuestos`, `estimate_sale`) answers "how much tax
+      if I sell this?" without recording anything.
 
 ## The original Phase 1 specification
 

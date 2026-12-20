@@ -11,8 +11,9 @@ aquifer keeps five kinds of data apart. Each has one format, one validated model
 | Recommendation | JSON | Each run | aquifer | `Recommendation` |
 | Reminder and bot settings | `config.toml` | Rarely | The investor | `Config` ([`BOT.md`](BOT.md)) |
 
-The bot also keeps `bot_state.json` (the last update read and the last run of each job). It
-is its memory, not data: deleting it is harmless.
+The bot also keeps `bot_state.json` (the last update read and the last run of each job), and
+the MCP server keeps `pending_writes.json` (previews waiting for confirmation, 24 hours).
+They are memory, not data: deleting them is harmless.
 
 Holdings are **not** a file. Units, lots, cost basis and money in transit are derived from
 the operations log, so they can never disagree with it.

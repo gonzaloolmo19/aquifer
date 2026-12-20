@@ -1,0 +1,116 @@
+"""The MCP server: tool list, structured results, errors, and a real stdio session.
+
+Skipped when the optional extra (``aquifer[mcp]``) is not installed.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any, TypeVar
+
+import anyio
+import pytest
+
+pytest.importorskip("mcp")
+
+from mcp import Client, StdioServerParameters  # noqa: E402
+
+from aquifer.mcp_server import INSTRUCTIONS, build_server  # noqa: E402
+from aquifer.workspace import Workspace  # noqa: E402
+from test_service import STEADY, Clock, Web, home, ops  # noqa: E402, F401
+from aquifer.service import Service  # noqa: E402
+
+T = TypeVar("T")
+
+READING = {"plan", "status", "recommend", "history", "holdings", "estimate_sale", "check"}
+WRITING = {"fetch_prices", "preview_operations", "preview_undo", "confirm"}
+
+
+def run(home: Path, body: Callable[[Client], Awaitable[T]], read_only: bool = False) -> T:
+    svc = Service(Workspace.locate(home), Clock(), Web(STEADY), pause=0.0)
+    server = build_server(svc, read_only=read_only)
+
+    async def main() -> T:
+        async with Client(server) as client:
+            return await body(client)
+
+    return anyio.run(main)
+
+
+def test_tools_and_their_hints(home: Path) -> None:
+    async def names(client: Client) -> dict[str, Any]:
+        return {t.name: t for t in (await client.list_tools()).tools}
+
+    full = run(home, names)
+    assert set(full) == READING | WRITING
+    assert full["status"].annotations.read_only_hint is True
+    assert full["confirm"].annotations.destructive_hint is True
+    assert full["fetch_prices"].annotations.open_world_hint is True
+    assert "units" in full["estimate_sale"].input_schema["properties"]
+    assert full["status"].output_schema is not None
+    assert set(run(home, names, read_only=True)) == READING
+
+
+def test_results_are_structured_and_errors_explained(home: Path) -> None:
+    async def body(client: Client) -> tuple[Any, ...]:
+        status = await client.call_tool("status", {})
+        sale = await client.call_tool("estimate_sale", {"asset": "scv", "units": 30})
+        bad = await client.call_tool("estimate_sale", {"asset": "scv", "units": 99})
+        typo = await client.call_tool("recommend", {"amount": "lots"})
+        return status, sale, bad, typo
+
+    status, sale, bad, typo = run(home, body)
+    assert not status.is_error
+    assert status.structured_content["recommendation"]["cash_inflow"] == 0.0
+    assert "💼" in status.structured_content["summary"]
+    assert sale.structured_content["gain"] == 450.0
+    assert bad.is_error and "only 35 are held" in bad.content[0].text
+    assert typo.is_error
+
+
+def test_an_agent_records_after_confirming(home: Path) -> None:
+    async def body(client: Client) -> tuple[Any, Any, int]:
+        pending = await client.call_tool("preview_operations", {"operations": [
+            {"kind": "buy", "asset": "world", "units": 4.9, "amount": 300},
+            {"kind": "buy", "asset": "scv", "units": 1.25, "amount": 100.3,
+             "date": "2026-12-17"},
+        ]})
+        before = ops(home)
+        token = pending.structured_content["token"]
+        done = await client.call_tool("confirm", {"token": token})
+        return pending, done, before
+
+    pending, done, before = run(home, body)
+    assert before == 4 and ops(home) == 6
+    assert "To record:" in pending.structured_content["summary"]
+    assert done.structured_content["operations_written"] == 2
+
+
+def test_read_only_cannot_write(home: Path) -> None:
+    async def body(client: Client) -> Any:
+        return await client.call_tool("confirm", {"token": "x"})
+
+    assert run(home, body, read_only=True).is_error
+    assert ops(home) == 4
+
+
+def test_a_real_stdio_session(home: Path) -> None:
+    """`aquifer mcp` started as a subprocess, as an agent does."""
+    params = StdioServerParameters(
+        command=sys.executable, args=["-m", "aquifer.cli", "mcp", "--read-only"],
+        env={**os.environ, "AQUIFER_HOME": str(home)},
+    )
+
+    async def main() -> tuple[set[str], str, Any]:
+        async with Client(params) as client:
+            tools = {t.name for t in (await client.list_tools()).tools}
+            plan = await client.call_tool("plan", {})
+            return tools, client.instructions or "", plan
+
+    tools, instructions, plan = anyio.run(main)
+    assert tools == READING
+    assert instructions.startswith(INSTRUCTIONS[:60]) and "read-only" in instructions
+    assert [a["alias"] for a in plan.structured_content["assets"]] == ["world", "trend", "scv"]

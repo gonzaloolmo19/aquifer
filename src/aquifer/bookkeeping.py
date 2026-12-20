@@ -29,8 +29,8 @@ from pydantic import ValidationError
 from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
-from aquifer.holdings import Holdings, LedgerError, replay
-from aquifer.tax import incremental_tax
+from aquifer.holdings import UNIT_TOL, Holdings, LedgerError, replay
+from aquifer.tax import estimate_sale, incremental_tax
 from aquifer.valuation import check_operations, latest_prices
 
 __all__ = [
@@ -42,6 +42,8 @@ __all__ = [
     "pending_source",
     "preview",
     "same_operation",
+    "SaleSimulation",
+    "simulate_sale",
 ]
 
 #: A price per unit further than this from the last known price triggers a warning.
@@ -216,3 +218,99 @@ def same_operation(a: Operation, b: Operation) -> bool:
         and (a.amount is None) == (b.amount is None)
         and (a.amount is None or b.amount is None or math.isclose(a.amount, b.amount))
     )
+
+
+@dataclass(frozen=True, slots=True)
+class SaleSimulation:
+    """What selling part of an asset would realise, without recording anything.
+
+    Attributes:
+        isin: The asset.
+        units: Units sold.
+        held: Units held before the sale.
+        price: Price per unit assumed (the last known one).
+        price_date: Its date.
+        proceeds: ``units × price``, EUR (no fees).
+        cost: Acquisition cost of the units sold, oldest lots first (FIFO).
+        gain: ``proceeds − cost``; negative for a loss.
+        prior_gain: Net gain already realised this year, before the sale.
+        tax: Extra tax on this year's savings base (negative: a loss saves tax).
+        notes: Things to keep in mind (the two-month rule for losses, ...).
+    """
+
+    isin: str
+    units: float
+    held: float
+    price: float
+    price_date: dt.date
+    proceeds: float
+    cost: float
+    gain: float
+    prior_gain: float
+    tax: float
+    notes: tuple[str, ...]
+
+    @property
+    def effective_rate(self) -> float:
+        """Tax per EUR sold."""
+        return self.tax / self.proceeds if self.proceeds > 0.0 else 0.0
+
+
+def simulate_sale(
+    plan: Plan,
+    operations: Sequence[Operation],
+    prices: Sequence[PriceQuote],
+    asset: str,
+    today: dt.date,
+    *,
+    units: float | None = None,
+    amount: float | None = None,
+) -> SaleSimulation:
+    """Gain and tax of selling ``units`` (or ``amount`` EUR) of ``asset`` today.
+
+    The price is the last known one; fees are ignored. Units leave oldest first,
+    as Spanish law requires for both funds and ETFs.
+
+    Raises:
+        OperationError: Unknown asset, no price, nothing held, more than held,
+            or not exactly one of ``units`` and ``amount``.
+    """
+    if (units is None) == (amount is None):
+        raise OperationError("give either the units or the EUR amount to sell")
+    try:
+        isin = plan.resolve(asset).isin
+    except KeyError as err:
+        raise OperationError(err.args[0]) from None
+    try:
+        holdings = replay(operations, today)
+    except LedgerError as err:
+        raise OperationError(f"the log has a problem: {err.detail}") from None
+    quote = latest_prices(prices, today).get(isin)
+    if quote is None:
+        raise OperationError(f"{isin} has no known price; run a price update first")
+    held = holdings.units(isin)
+    if held <= 0.0:
+        raise OperationError(f"no units of {isin} are held")
+    if units is None:
+        assert amount is not None
+        units = amount / quote.price
+    if not (math.isfinite(units) and units > 0.0):
+        raise OperationError("the amount to sell must be positive")
+    if units > held + UNIT_TOL * max(1.0, held):
+        raise OperationError(f"selling {units:,.6g} units, but only {held:,.6g} are held")
+    units = min(units, held)
+    prior = holdings.realized_gain(today.year)
+    est = estimate_sale(holdings.lots_of(isin), units * quote.price, quote.price, prior)
+    notes: list[str] = []
+    if est.gain < 0.0:
+        notes.append(
+            "a loss only counts if no units of the same asset are bought within two months "
+            "before or after the sale (one year for unlisted funds; art. 33.5 LIRPF)"
+        )
+    if plan.asset(isin).kind == "fund":
+        notes.append("moving to another fund with a transfer (traspaso) defers this tax")
+    stale = (today - quote.date).days
+    if stale > 7:
+        notes.append(f"the price is from {quote.date}, {stale} days ago")
+    return SaleSimulation(isin, units, held, quote.price, quote.date, est.proceeds, est.cost,
+                          est.gain, prior, est.tax, tuple(notes))

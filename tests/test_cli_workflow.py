@@ -346,3 +346,19 @@ def test_appending_follows_a_hand_written_header(tmp_path: Path) -> None:
     assert lines[3] == f"{WORLD},130.0,2025-02-01,buy,2.0"
     assert lines[4] == f'{WORLD},60.0,2025-03-01,transfer_out,1.0,{TREND},"rebalance, March"'
     assert load_ledger(log).operations[1:] == (buy, out)
+
+
+def test_tax_simulates_a_sale_without_recording(home: Path,
+                                                capsys: pytest.CaptureFixture[str]) -> None:
+    seed(home)
+    before = (home / "ledger.csv").read_text()
+    assert run(home, "tax", "scv", "10") == 0
+    out = capsys.readouterr().out
+    assert "Selling 10 of 50 units of scv at 80.0000 EUR" in out
+    assert "Gain: +200.00 EUR" in out and "Estimated extra tax: 38.00 EUR" in out
+    assert run(home, "tax", "world", "--eur", "600") == 0
+    out = capsys.readouterr().out
+    assert "Selling 10 of 100 units" in out and "traspaso" in out
+    assert run(home, "tax", "scv") == 2 and run(home, "tax", "scv", "60") == 2
+    assert "only 50 are held" in capsys.readouterr().err
+    assert (home / "ledger.csv").read_text() == before

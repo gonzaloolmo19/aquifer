@@ -613,6 +613,25 @@ One process polls Telegram and runs the schedule in turn. A price refresh, about
 per asset, delays the answer to a command sent meanwhile. Telegram keeps the message, so
 nothing is lost. Threads would add locking for little gain at this scale.
 
+### N20 — The ledger lock may not hold across a network share · Low · Open
+`aquifer.io` locks `ledger.csv.lock` with `flock`. Processes on the same machine respect it,
+also across containers that mount the same folder. Over SMB or NFS, a lock taken on one
+machine may be invisible to another, so two writers on different machines could interleave.
+The digest check before every write still catches a log changed since the preview, which
+leaves only a race of milliseconds. Avoid writing from two machines at once.
+
+### N21 — A preview token does not prove the investor agreed · Medium · Open (mitigated)
+- **Where:** `aquifer.service`, `aquifer.mcp_server`.
+- **Problem:** Through MCP, the agent itself calls `confirm(token)`. The server instructions
+  require showing the preview and waiting for a yes, but a careless or manipulated agent can
+  confirm on its own. The server cannot tell the difference.
+- **Mitigation:**
+  - Everything is validated before the token exists.
+  - Writes keep a `.bak` copy, and `preview_undo` exists.
+  - `--read-only` removes every write.
+  - In Hermes, `confirm` can sit alone behind a `trust: untrusted` server entry, so each
+    call needs the investor's approval (`docs/MCP.md`).
+
 ### N19 — A guided recording in progress is lost on restart · Low · By design
 The bot keeps the offers of orders in `bot_state.json`, so the *I've executed these* button
 survives a restart. The conversation itself, meaning the step reached and the answers given,

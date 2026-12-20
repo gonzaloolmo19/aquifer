@@ -850,3 +850,18 @@ def test_three_buttons_go_one_per_row() -> None:
     assert fake.sent()[0]["reply_markup"]["inline_keyboard"] == [
         [{"text": "a", "callback_data": "1"}], [{"text": "b", "callback_data": "2"}],
         [{"text": "c", "callback_data": "3"}]]
+
+
+def test_tax_of_a_sale_in_the_chat(home: Path) -> None:
+    bot, fake, _ = make_bot(home, FRIDAY)
+    for text in ("/impuestos scv 10", "/tax scv 800 eur", "/impuestos scv 800€", "/impuestos scv",
+                 "/impuestos trend 50"):
+        fake.message(text)
+    bot.poll(0)
+    texts = fake.texts()
+    assert texts[0].startswith("🧾 Vender 10 de 25 participaciones de scv a 80,0000 €")
+    assert "Plusvalía: +200,00 €" in texts[0] and "Impuesto adicional estimado: 38,00 €" in texts[0]
+    assert texts[1] == texts[2] and "Vender 10 de 25" in texts[1]
+    assert texts[3] == t("es", "usage_tax")
+    assert texts[4].startswith("❌") and "only 20 are held" in texts[4]
+    assert len(load_ledger(Workspace.locate(home).ledger).operations) == 3

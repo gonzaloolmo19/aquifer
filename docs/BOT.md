@@ -105,6 +105,7 @@ Telegram menu shows the ones of your language.
 | `/transfer in TO UNITS [FROM] [DATE]` | `/traspaso entrada …` | The destination fund received the units |
 | `/undo` | `/deshacer` | Remove the last recorded operation |
 | `/history` | `/historial` | The last 10 operations |
+| `/tax ASSET UNITS` or `/tax ASSET 1000 EUR` | `/impuestos …` | Gain and estimated tax of a sale, without recording it |
 | `/help` | `/ayuda` | This list, and the aliases of your assets |
 
 - Assets are named by their alias or ISIN, as in the CLI.

@@ -53,10 +53,12 @@ aquifer buy scv 12.5 1040     # record what you executed: units, then EUR paid w
 | `transfer in TO UNITS` | The destination fund received the units. The source is found by itself; `--from` is needed only if several transfers are in transit |
 | `undo` | Remove the last recorded operation (the last row of the file) |
 | `history [-n N]` | The last N operations |
+| `tax ASSET UNITS` / `tax ASSET --eur EUR` | Gain and estimated tax of a sale, without recording it (FIFO, counting what you already realised this year) |
 | `holdings` | Lots with acquisition date and cost |
 | `schema --out DIR` | JSON Schemas of the file formats |
 | `notify recommend\|check` | Run a scheduled task once and send its message to Telegram, or print it with `--stdout` ([`BOT.md`](BOT.md)) |
 | `bot` | The Telegram bot, with its own schedule; `bot setup` finds your chat id ([`BOT.md`](BOT.md)) |
+| `mcp` | The MCP server for agents, over stdio; `--read-only` to forbid writing ([`MCP.md`](MCP.md)) |
 
 Recording commands accept `--date YYYY-MM-DD` (default today) and `--note TEXT`.
 

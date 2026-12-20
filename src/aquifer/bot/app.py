@@ -36,6 +36,7 @@ from aquifer.bookkeeping import (
     make_operation,
     pending_source,
     preview,
+    simulate_sale,
 )
 from aquifer.bot.flow import (
     AnswerError,
@@ -57,6 +58,7 @@ from aquifer.bot.render import (
     render_report,
     render_status,
     render_step,
+    render_tax,
 )
 from aquifer.bot.telegram import Button, Telegram, TelegramError
 from aquifer.contracts.config import Config, Job, Language
@@ -107,7 +109,7 @@ POLL_SECONDS: Final = 30
 FETCH_PAUSE: Final = 1.0
 
 Command = Literal[
-    "help", "status", "recommend", "fetch", "buy", "sell", "transfer", "undo", "history"
+    "help", "status", "recommend", "fetch", "buy", "sell", "transfer", "undo", "history", "tax"
 ]
 
 #: Every accepted command name, English and Spanish, and what it does.
@@ -121,13 +123,15 @@ COMMANDS: Final[dict[str, Command]] = {
     "transfer": "transfer", "traspaso": "transfer",
     "undo": "undo", "deshacer": "undo",
     "history": "history", "historial": "history",
+    "tax": "tax", "impuestos": "tax",
 }
 
 #: The menu shown by the Telegram client, per language.
 MENU: Final[dict[Language, tuple[str, ...]]] = {
-    "en": ("status", "recommend", "fetch", "buy", "sell", "transfer", "undo", "history", "help"),
+    "en": ("status", "recommend", "fetch", "buy", "sell", "transfer", "undo", "history", "tax",
+           "help"),
     "es": ("estado", "recomendar", "precios", "compra", "venta", "traspaso", "deshacer",
-           "historial", "ayuda"),
+           "historial", "impuestos", "ayuda"),
 }
 
 _OUT: Final = {"out", "salida"}
@@ -384,7 +388,23 @@ class Bot:
             return _Reply(render_history(self.lang, plan, ops))
         if what == "undo":
             return self._undo(chat)
+        if what == "tax":
+            return self._tax(args)
         return self._record(chat, self._operation(what, args))
+
+    def _tax(self, args: list[str]) -> _Reply:
+        """``/tax ASSET UNITS`` or ``/tax ASSET 1000 EUR`` (also ``1000€``)."""
+        words = [w for w in args if w.lower() not in ("€", "eur", "euros")]
+        in_eur = len(words) < len(args) or (len(words) == 2 and words[1].endswith("€"))
+        if len(words) != 2:
+            raise _Usage("usage_tax")
+        value = self._amount(words[1].rstrip("€"))
+        plan = load_plan(self.ws.plan)
+        ops = load_ledger(self.ws.ledger).operations
+        prices = load_prices(self.ws.prices) if self.ws.prices.exists() else ()
+        sim = simulate_sale(plan, ops, prices, words[0], self._today(),
+                            units=None if in_eur else value, amount=value if in_eur else None)
+        return _Reply(render_tax(self.lang, plan, sim))
 
     def _plan_or_none(self) -> Plan | None:
         try:

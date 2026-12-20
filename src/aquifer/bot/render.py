@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from aquifer.bookkeeping import Preview
+from aquifer.bookkeeping import Preview, SaleSimulation
 from aquifer.bot.flow import Step
 from aquifer.bot.i18n import money, number, pct, t, units
 from aquifer.contracts.config import Language
@@ -29,6 +29,7 @@ __all__ = [
     "render_report",
     "render_status",
     "render_step",
+    "render_tax",
 ]
 
 _MARK = {"ok": "🟢", "breached_high": "🔺", "breached_low": "🔻"}
@@ -221,4 +222,16 @@ def render_batch(lang: Language, plan: Plan, previews: Sequence[Preview]) -> str
     for pv in previews:
         rows.append(render_operation(lang, plan, pv.operation))
         rows.extend(f"   {t(lang, 'pv_warning', text=plan.named(w))}" for w in pv.warnings)
+    return "\n".join(rows)
+
+
+def render_tax(lang: Language, plan: Plan, sim: SaleSimulation) -> str:
+    """The gain and tax of a sale that is only being considered."""
+    rows = [t(lang, "tax_result", units=units(lang, sim.units), held=units(lang, sim.held),
+              label=plan.label(sim.isin), price=number(lang, sim.price, 4),
+              date=_date(lang, sim.price_date), proceeds=money(lang, sim.proceeds),
+              cost=money(lang, sim.cost), gain=money(lang, sim.gain, signed=True),
+              prior=money(lang, sim.prior_gain, signed=True), tax=money(lang, sim.tax),
+              rate=pct(lang, sim.effective_rate))]
+    rows.extend(f"⚠️ {plan.named(n)}" for n in sim.notes)
     return "\n".join(rows)
