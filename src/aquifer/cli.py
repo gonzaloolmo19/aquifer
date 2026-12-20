@@ -20,6 +20,8 @@ Data commands work on a data folder (``--home``, ``$AQUIFER_HOME`` or
   Telegram (or print it with ``--stdout``), for cron, systemd timers or agents.
 * ``bot``: the Telegram bot, with its own schedule; ``bot setup`` finds your chat id.
 * ``mcp``: the MCP server for agents, over stdio (needs ``aquifer[mcp]``).
+* ``deploy DIR``: copy aquifer and the data to a folder an agent's container mounts
+  (a NAS share); ``setup-hermes`` runs inside the container, from its ``install.sh``.
 
 Exit codes: 0 success; 1 nothing done (cancelled), or ``fetch`` needs a look
 (an asset could not be priced, or its new price was held back); 2 invalid input
@@ -53,6 +55,7 @@ from aquifer.bot.telegram import http_post as telegram_post
 from aquifer.contracts.config import Config
 from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import Plan
+from aquifer.deploy import ENV_ROOT, deploy, setup_hermes
 from aquifer.holdings import LedgerError, replay
 from aquifer.io import (
     InputError,
@@ -236,6 +239,13 @@ def _parser() -> argparse.ArgumentParser:
     mcp.add_argument("--read-only", action="store_true",
                      help="only the reading tools: no price update, nothing recorded")
 
+    deploy = sub.add_parser("deploy", parents=[_files()],
+                            help="copy aquifer and the data to a folder for an agent's "
+                                 "container (e.g. a NAS share)")
+    deploy.add_argument("target", type=Path, help="the folder, as this computer sees it")
+    sub.add_parser("setup-hermes",
+                   help="inside the container: connect a deployed folder to Hermes")
+
     schema = sub.add_parser("schema", help="write the JSON Schemas of every file format")
     schema.add_argument("--out", type=Path, required=True, help="output directory")
     return parser
@@ -257,6 +267,22 @@ def _require(path: Path, what: str) -> Path:
 
 
 # --------------------------------------------------------------------------- commands
+
+DEPLOY_STATES = {
+    "copied": "copied from this computer",
+    "kept": "kept (the copy there is the live one)",
+    "template": "template: fill it in",
+}
+
+DEPLOY_NEXT = """
+Next, on the NAS:
+1. Mount the folder in the Hermes container (docker-compose.yml, under volumes),
+   with this folder's path on the NAS on the left, then `docker compose up -d`:
+     - /volume1/docker/aquifer:/data/aquifer
+     - /volume1/docker/aquifer/plan:/data/aquifer/plan:ro
+2. docker exec hermes sh /data/aquifer/install.sh
+
+To update aquifer later: `aquifer deploy` again, then step 2."""
 
 
 def _init(args: argparse.Namespace) -> int:
@@ -409,6 +435,26 @@ def _mcp(args: argparse.Namespace) -> int:
     # stdout carries the protocol: nothing else may be printed there.
     service = Service(ws, config.now, None if args.read_only else http_get, pause=FETCH_PAUSE)
     mcp_server.run(service, read_only=args.read_only)
+    return 0
+
+
+def _deploy(args: argparse.Namespace) -> int:
+    done = deploy(args.target, _workspace(args))
+    print(f"Deployed to {done.root}: code updated.")
+    for name, what in done.files:
+        print(f"  {name:<18} {DEPLOY_STATES[what]}")
+    print(DEPLOY_NEXT)
+    return 0
+
+
+def _setup_hermes() -> int:
+    root = os.environ.get(ENV_ROOT)
+    if not root:
+        raise InputError(["run it through the launcher of a deployed folder: "
+                          "sh <folder>/install.sh"])
+    for line in setup_hermes(Path(root)):
+        print(line)
+    print("\nDone. Restart Hermes, or send /reload-mcp in a chat.")
     return 0
 
 
@@ -678,6 +724,10 @@ def main(argv: Sequence[str] | None = None, ask: Ask = _ask) -> int:
             return _bot(args)
         if args.command == "mcp":
             return _mcp(args)
+        if args.command == "deploy":
+            return _deploy(args)
+        if args.command == "setup-hermes":
+            return _setup_hermes()
         for path in export_schemas(args.out):
             print(path)
         return 0

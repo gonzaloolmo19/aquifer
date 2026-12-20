@@ -637,10 +637,21 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
   the data folder is reachable, such an agent could edit `plan.toml` or `ledger.csv`
   directly. That skips the checks, the previews, `--read-only` and the read-only plan.
 - **Mitigation:**
-  - `docs/MCP.md` mounts `plan.toml` read-only (`:ro`) in the agent's container.
+  - `docs/MCP.md` mounts the plan folder read-only (`:ro`) in the agent's container.
   - The server instructions tell the agent never to edit the investor's files directly.
 - **Remaining:** the log and the prices must stay writable for aquifer. Their `.bak` copy
   keeps only the previous version, so a backup of the data folder is advisable.
+
+
+### N23 — `setup-hermes` has not run against a real Hermes · Low · Open
+- **Problem:** `aquifer setup-hermes`, run by the deployed `install.sh`, uses
+  `hermes cron list`, `hermes cron create ... --no-agent --script`, and
+  `hermes mcp test`, with flags taken from the Hermes documentation. Hermes 1.0
+  (December 2026) changed its MCP commands, so the flags may differ by version. The tests
+  use a fake `hermes`.
+- **Effect:** at worst a cron job is not created. The step then prints the command to run
+  by hand, and the MCP declaration in `config.yaml` (plain text) still works.
+- **To close:** run `install.sh` once on the real NAS and adjust.
 
 ### N19 — A guided recording in progress is lost on restart · Low · By design
 The bot keeps the offers of orders in `bot_state.json`, so the *I've executed these* button

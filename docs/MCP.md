@@ -95,101 +95,71 @@ source is found by itself.
 
 ## Hermes in Docker (for example on a NAS)
 
-With stdio, Hermes starts `aquifer` inside its own container. So aquifer must be installed
-**in that container**, and the data must be mounted there.
+With stdio, Hermes starts `aquifer` inside its own container, so aquifer and the data must
+be there. `aquifer deploy` prepares a folder with everything, and its `install.sh` does the
+rest inside the container. Three steps:
 
-**1. Two folders on the NAS.** The paths are examples:
+**1. On your computer,** with the NAS folder reachable (a mounted share):
 
 ```
-/volume1/docker/aquifer/
-├── data/   ledger.csv, prices.csv, config.toml, the venv   → read-write in the container
-└── plan/   plan.toml                                       → read-only in the container
+aquifer deploy /mnt/nas/docker/aquifer
 ```
 
-The plan lives apart so it can be mounted read-only. Hermes has its own terminal and file
-tools, and without this it could edit `plan.toml` directly, bypassing aquifer and its
-checks. Mount the folder, not the file alone: replacing a file mounted on its own (as
-`aquifer plan apply` and many editors do) leaves the container seeing the old one.
+This copies the code, your plan and your data (from `~/.aquifer`, or `--home`). Running it
+again updates the code and never touches the data on the NAS.
 
-**2. Mount them** in the `docker-compose.yml` of Hermes, or in its container settings:
+**2. Mount the folder in the Hermes container,** in its `docker-compose.yml`, then run
+`docker compose up -d`:
 
 ```yaml
-services:
-  hermes:
-    environment:
-      - TZ=Europe/Madrid                          # local time for logs and cron
     volumes:
-      - /volume1/docker/aquifer/data:/data/aquifer
-      - /volume1/docker/aquifer/plan:/data/aquifer-plan:ro
+      - /volume1/docker/aquifer:/data/aquifer
+      - /volume1/docker/aquifer/plan:/data/aquifer/plan:ro
 ```
 
-Recreate the container (`docker compose up -d`) so the mounts take effect.
+The second line makes the plan read-only for Hermes. Hermes has its own terminal and file
+tools, and without this line it could edit `plan.toml` directly, bypassing aquifer and its
+checks.
 
-**3. Install aquifer in a venv inside the data folder,** so it survives updates of the Hermes
-image. With a private repository, build the package on your computer and copy it over:
-
-```
-# on your computer, in the repository
-pip wheel . --no-deps -w dist                       # dist/aquifer-0.1.0-py3-none-any.whl
-# copy that file to /volume1/docker/aquifer/data/ (through the NAS share)
-
-# on the NAS
-docker exec -it hermes sh
-python3 --version                                   # 3.11 or newer
-python3 -m venv /data/aquifer/.venv
-/data/aquifer/.venv/bin/pip install "/data/aquifer/aquifer-0.1.0-py3-none-any.whl[mcp]"
-```
-
-- **With a public repository,** pip can install from GitHub directly:
-  `pip install "aquifer[mcp] @ git+https://github.com/gonzaloolmo19/aquifer"`.
-- **To update,** build and copy the new file, then run
-  `pip install --force-reinstall --no-deps <file>`.
-- **If `python3 -m venv` fails,** the image lacks the venv module. Use a derived image, or
-  ask how to install it in that image.
-- **If an update of the Hermes image changes its Python version,** create the venv again:
-  a venv is tied to the Python that created it.
-
-**4. The data.** Create the files from inside the container, then move the plan to its folder
-from the NAS (inside the container the plan folder is read-only):
+**3. Install:**
 
 ```
-/data/aquifer/.venv/bin/aquifer init --home /data/aquifer
-# on the NAS, outside the container:
-mv /volume1/docker/aquifer/data/plan.toml /volume1/docker/aquifer/plan/
+docker exec hermes sh /data/aquifer/install.sh
 ```
 
-Edit `plan.toml` from your computer through the share, and set `timezone = "Europe/Madrid"`
-in `data/config.toml`. Then check it from the container:
+`install.sh` does the following:
+- creates a venv in the folder and installs the dependencies (it needs Python 3.11 or newer
+  in the container);
+- declares the `aquifer` MCP server and `cron.mirror_delivery` in the Hermes `config.yaml`,
+  keeping a `.bak`;
+- writes the reminder scripts and creates their cron jobs ([below](#reminders-with-hermes-cron));
+- runs `hermes mcp test aquifer`.
 
-```
-export AQUIFER_HOME=/data/aquifer AQUIFER_PLAN=/data/aquifer-plan/plan.toml
-/data/aquifer/.venv/bin/aquifer status
-/data/aquifer/.venv/bin/aquifer fetch
-```
-
-**5. Declare the server** in `~/.hermes/config.yaml`, inside the container. Hermes does not
-pass its own environment to MCP servers, so the paths go in `env`:
-
-```yaml
-mcp_servers:
-  aquifer:
-    command: "/data/aquifer/.venv/bin/aquifer"
-    args: ["mcp"]                    # ["mcp", "--read-only"] to forbid writing
-    env:
-      AQUIFER_HOME: "/data/aquifer"
-      AQUIFER_PLAN: "/data/aquifer-plan/plan.toml"
-```
-
-Then run `hermes mcp test aquifer`, or `/reload-mcp` in a chat. Hermes names the tools
+Every step is skipped when already done. A step it cannot do is printed with what to do by
+hand. Then restart Hermes, or send `/reload-mcp` in a chat. Hermes names the tools
 `mcp_aquifer_status`, `mcp_aquifer_recommend`, and so on.
 
+**Notes:**
+- **To update aquifer,** run `aquifer deploy` again, then step 3. Step 3 also repairs the
+  venv when an update of the Hermes image changes its Python.
+- **No environment variables are needed.** The launcher `/data/aquifer/bin/aquifer` sets
+  the data and plan paths. Use it for anything by hand in the container, such as
+  `docker exec hermes /data/aquifer/bin/aquifer status`.
+- **Set `timezone = "Europe/Madrid"`** in `data/config.toml`, since the container usually
+  runs in UTC. Add `TZ=Europe/Madrid` to the container's `environment` so the cron jobs run
+  at your local time as well.
+- **Read-only server:** to forbid writing, change `args` to `["mcp", "--read-only"]` in
+  `config.yaml`.
+
 **Applying a plan proposal.** `check_plan` saves `plan.proposed.toml` in `data/`. Apply it
-from outside the container. Either copy it over `plan/plan.toml` (the NAS keeps no `.bak`
-then, so copy the old one first), or from your computer, with the share mounted:
+from your computer through the share:
 
 ```
 aquifer plan apply <share>/data/plan.proposed.toml --home <share>/data --plan <share>/plan/plan.toml
 ```
+
+You can also copy it over `plan/plan.toml` by hand, but then no `.bak` is kept unless you
+make one first.
 
 ### Approving writes yourself (Hermes)
 
@@ -200,15 +170,13 @@ so the agent cannot write without your consent, whatever it decides:
 ```yaml
 mcp_servers:
   aquifer:                           # everything but confirm, no questions
-    command: "/data/aquifer/.venv/bin/aquifer"
+    command: "/data/aquifer/bin/aquifer"
     args: ["mcp"]
-    env: {AQUIFER_HOME: "/data/aquifer", AQUIFER_PLAN: "/data/aquifer-plan/plan.toml"}
     tools:
       exclude: [confirm]
   aquifer_confirm:                   # only confirm, approved by you each time
-    command: "/data/aquifer/.venv/bin/aquifer"
+    command: "/data/aquifer/bin/aquifer"
     args: ["mcp"]
-    env: {AQUIFER_HOME: "/data/aquifer", AQUIFER_PLAN: "/data/aquifer-plan/plan.toml"}
     trust: untrusted
     tools:
       include: [confirm]
@@ -223,7 +191,9 @@ it once before relying on it.
 The pattern: Hermes cron sends the message, you answer when you have executed the orders,
 and the agent records what you report.
 
-**1. Make cron messages part of the chat**, so your reply has them in context:
+`install.sh` sets this up. What it does, in case you set it up by hand:
+
+**1. It makes cron messages part of the chat,** so your reply has them in context:
 
 ```yaml
 # ~/.hermes/config.yaml
@@ -231,29 +201,22 @@ cron:
   mirror_delivery: true
 ```
 
-**2. The jobs.** Script-only jobs run aquifer without the model: they cost no tokens and
-always give the same text. Scripts must live in `~/.hermes/scripts/`:
+**2. It creates two script-only jobs.** They run aquifer without the model, so they cost no
+tokens and always give the same text. Scripts live in `~/.hermes/scripts/`:
 
 ```sh
-# ~/.hermes/scripts/aquifer-month.sh
+# ~/.hermes/scripts/aquifer-month.sh   (aquifer-week.sh runs `notify check` instead)
 #!/bin/sh
-export AQUIFER_HOME=/data/aquifer AQUIFER_PLAN=/data/aquifer-plan/plan.toml
-exec /data/aquifer/.venv/bin/aquifer notify recommend --stdout --lang es
-```
-
-```sh
-# ~/.hermes/scripts/aquifer-week.sh
-#!/bin/sh
-export AQUIFER_HOME=/data/aquifer AQUIFER_PLAN=/data/aquifer-plan/plan.toml
-exec /data/aquifer/.venv/bin/aquifer notify check --stdout --lang es
+exec /data/aquifer/bin/aquifer notify recommend --stdout --lang es
 ```
 
 ```
-chmod +x ~/.hermes/scripts/aquifer-*.sh
 hermes cron create "0 9 1 * *" --no-agent --script aquifer-month.sh --deliver telegram --name aquifer-month
 hermes cron create "0 9 * * 1" --no-agent --script aquifer-week.sh --deliver telegram --name aquifer-week
 ```
 
+- **To change when they run,** edit the jobs with `hermes cron`. `install.sh` will not
+  recreate a job that already exists.
 - `notify check` prints nothing when nothing needs attention, and Hermes then sends
   nothing.
 - An error (exit code 2) reaches you as an alert.
