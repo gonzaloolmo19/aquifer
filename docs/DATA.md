@@ -13,7 +13,8 @@ aquifer keeps five kinds of data apart. Each has one format, one validated model
 
 The bot also keeps `bot_state.json` (the last update read and the last run of each job), and
 the MCP server keeps `pending_writes.json` (previews waiting for confirmation, 24 hours).
-They are memory, not data: deleting them is harmless.
+They are memory, not data: deleting them is harmless. `plan.proposed.toml` is a plan
+proposed by an agent and checked, waiting for `aquifer plan apply` ([`MCP.md`](MCP.md)).
 
 Holdings are **not** a file. Units, lots, cost basis and money in transit are derived from
 the operations log, so they can never disagree with it.

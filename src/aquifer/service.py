@@ -15,7 +15,9 @@ Writing takes two steps, as in the CLI and the bot:
 The tokens live in ``pending_writes.json`` in the data folder for
 :data:`PENDING_HOURS`, so a confirmation may come in a later conversation, after
 the agent was restarted. The plan is read-only here: it is the investor's
-decision, edited by hand.
+decision. :meth:`Service.check_plan` validates a proposed plan and saves it as
+``plan.proposed.toml`` for the investor to apply; :meth:`Service.guide` explains
+the files and rules.
 """
 
 from __future__ import annotations
@@ -51,7 +53,9 @@ from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import AssetKind, Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import Recommendation
+from aquifer.guide import guide as guide_text
 from aquifer.holdings import LedgerError, replay
+from aquifer.planning import check_plan
 from aquifer.io import (
     InputError,
     append_operations,
@@ -60,6 +64,7 @@ from aquifer.io import (
     load_plan,
     load_prices,
     remove_last_operation,
+    save_plan_text,
     save_prices,
 )
 from aquifer.sources import Getter, update_prices, with_jumps_accepted
@@ -69,6 +74,7 @@ from aquifer.workspace import Workspace
 __all__ = [
     "PENDING_FILE",
     "PENDING_HOURS",
+    "PROPOSAL_FILE",
     "AssetInfo",
     "CheckResult",
     "HistoryEntry",
@@ -77,6 +83,7 @@ __all__ = [
     "Overview",
     "PendingWrite",
     "PlanInfo",
+    "PlanReview",
     "PriceChangeInfo",
     "PriceReport",
     "SaleEstimate",
@@ -89,6 +96,8 @@ __all__ = [
 PENDING_HOURS: Final = 24
 #: Where the previews waiting for confirmation are kept, in the data folder.
 PENDING_FILE: Final = "pending_writes.json"
+#: Where a checked plan proposal is saved, in the data folder, for the investor to apply.
+PROPOSAL_FILE: Final = "plan.proposed.toml"
 
 
 T = TypeVar("T")
@@ -119,6 +128,27 @@ class PlanInfo(Contract):
     assets: tuple[AssetInfo, ...]
     contribution_amount: float | None
     contribution_day: int | None
+
+
+class PlanReview(Contract):
+    """The verdict on a proposed plan; the current plan is never changed.
+
+    Attributes:
+        valid: The proposal can be applied.
+        problems: Why not, when it cannot.
+        changes: What differs from the current plan.
+        summary: All of it, plus this month's orders under the proposal.
+        recommendation: Those orders in full, when they could be computed.
+        proposal_file: Where the valid proposal was saved, for the investor to apply
+            with ``aquifer plan apply`` (or by replacing plan.toml with it).
+    """
+
+    valid: bool
+    problems: tuple[str, ...]
+    changes: tuple[str, ...]
+    summary: str
+    recommendation: Recommendation | None
+    proposal_file: str | None
 
 
 class Overview(Contract):
@@ -443,6 +473,51 @@ class Service:
                 proceeds=sim.proceeds, cost=sim.cost, gain=sim.gain,
                 gain_already_realized_this_year=sim.prior_gain, tax=sim.tax,
                 notes=tuple(plan.named(n) for n in sim.notes))
+        return self._guard(run)
+
+    def guide(self, topic: str | None = None) -> str:
+        """How aquifer works, by topic; without a topic, the list of topics."""
+        try:
+            return guide_text(topic)
+        except KeyError as err:
+            raise ServiceError(str(err.args[0])) from None
+
+    def check_plan(self, text: str, save: bool = True) -> PlanReview:
+        """Validate a complete proposed plan.toml against the data, without applying it.
+
+        If it is valid and ``save`` is true, it is saved as ``plan.proposed.toml``.
+        """
+        def run() -> PlanReview:
+            current = load_plan(self.ws.plan) if self.ws.plan.exists() else None
+            result = check_plan(text, current, self._operations(), self._prices(),
+                                self._today())
+            label = result.plan or current
+            changes = tuple(label.named(c) for c in result.changes) if label else result.changes
+            problems = (tuple(label.named(p) for p in result.problems) if label
+                        else result.problems)
+            rows = ["The proposed plan is valid." if result.valid
+                    else "The proposed plan cannot be used:"]
+            rows.extend(f"- {p}" for p in problems)
+            if changes:
+                rows.append("Changes against the current plan:")
+                rows.extend(f"- {c}" for c in changes)
+            elif result.plan is not None and current is not None:
+                rows.append("No changes against the current plan.")
+            if result.recommendation is not None and result.plan is not None:
+                rows.append("This month's orders under the proposed plan:")
+                rows.append(render_recommendation("en", result.recommendation, result.plan))
+            saved: str | None = None
+            if result.valid and save:
+                path = self.ws.home / PROPOSAL_FILE
+                save_plan_text(text, path)
+                path.with_name(path.name + ".bak").unlink(missing_ok=True)
+                saved = str(path)
+                rows.append(f"Saved as {path.name}. The investor applies it with "
+                            f"`aquifer plan apply {path.name}`, or by replacing plan.toml "
+                            "with it.")
+            return PlanReview(valid=result.valid, problems=problems, changes=changes,
+                              summary="\n".join(rows), recommendation=result.recommendation,
+                              proposal_file=saved)
         return self._guard(run)
 
     # ------------------------------------------------------------------ writing

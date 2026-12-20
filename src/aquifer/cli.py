@@ -13,6 +13,8 @@ Data commands work on a data folder (``--home``, ``$AQUIFER_HOME`` or
 * ``undo``: remove the last recorded operation.
 * ``history``: the last operations.
 * ``tax ASSET [UNITS] [--eur AMOUNT]``: gain and tax of a sale, without recording it.
+* ``plan check FILE``, ``plan apply FILE``: check a proposed plan against the data,
+  then replace ``plan.toml`` with it (after a confirmation; the old one is kept as ``.bak``).
 * ``holdings``: lots and cost basis. ``schema``: JSON Schemas of the formats.
 * ``notify recommend|check``: run a scheduled task once and send the message to
   Telegram (or print it with ``--stdout``), for cron, systemd timers or agents.
@@ -63,10 +65,12 @@ from aquifer.io import (
     load_plan,
     load_prices,
     remove_last_operation,
+    save_plan_text,
     save_prices,
     save_recommendation,
 )
 from aquifer.sources import DEFAULT_MAX_JUMP, Getter, PriceUpdate, http_get, update_prices
+from aquifer.planning import check_plan
 from aquifer.service import Service
 from aquifer.tasks import run_task
 from aquifer.workspace import Workspace, init_workspace, resolve_home
@@ -191,6 +195,17 @@ def _parser() -> argparse.ArgumentParser:
     tax.add_argument("units", nargs="?", type=_number, default=None, help="units to sell")
     tax.add_argument("--eur", type=_number, default=None, help="... or the EUR to sell")
     tax.add_argument("--as-of", type=_date, default=None, help="date (default: today)")
+
+    plan_cmd = sub.add_parser("plan", help="check or apply a proposed plan file")
+    psub = plan_cmd.add_subparsers(dest="action", required=True, metavar="check|apply")
+    for action, about in (("check", "validate a proposed plan and show what it changes"),
+                          ("apply", "replace plan.toml with a proposed plan, after checking")):
+        cmd = psub.add_parser(action, parents=[_files()], help=about)
+        cmd.add_argument("file", type=Path,
+                         help="proposed plan (a relative name is looked up in the data folder "
+                              "too, e.g. plan.proposed.toml)")
+        if action == "apply":
+            cmd.add_argument("-y", "--yes", action="store_true", help="apply without asking")
 
     hold = sub.add_parser("holdings", parents=[_files(plan=False, prices=False)],
                           help="lots, cost basis and transfers in transit")
@@ -573,6 +588,44 @@ def _tax(args: argparse.Namespace) -> int:
     return 0
 
 
+def _plan_cmd(args: argparse.Namespace, ask: Ask) -> int:
+    ws = _workspace(args)
+    file: Path = args.file
+    if not file.exists() and not file.is_absolute() and (ws.home / file).exists():
+        file = ws.home / file
+    text = _require(file, "proposed plan").read_text(encoding="utf-8-sig")
+    current = load_plan(ws.plan) if ws.plan.exists() else None
+    ledger = load_ledger(ws.ledger) if ws.ledger.exists() else None
+    prices = load_prices(ws.prices) if ws.prices.exists() else ()
+    result = check_plan(text, current, ledger.operations if ledger else (), prices,
+                        dt.date.today())
+    named = result.plan or current
+    show = (lambda line: named.named(line)) if named else (lambda line: line)
+    if result.problems:
+        print(f"{file.name} cannot be used:")
+        for problem in result.problems:
+            print(f"  - {show(problem)}")
+        return 2
+    print(f"{file.name} is valid.")
+    if result.changes:
+        print("Changes against the current plan:")
+        for change in result.changes:
+            print(f"  - {show(change)}")
+    elif current is not None:
+        print("No changes against the current plan.")
+    if result.recommendation is not None and result.plan is not None:
+        print("\nThis month's recommendation under it:\n")
+        print(result.plan.named(format_recommendation(result.recommendation)))
+    if args.action == "check":
+        return 0
+    if not args.yes and not ask(f"Replace {ws.plan} with {file.name}?"):
+        print("Cancelled: nothing written.")
+        return 1
+    backup = save_plan_text(text, ws.plan)
+    print(f"Written {ws.plan}" + (f" (previous copy: {backup.name})" if backup else ""))
+    return 0
+
+
 def _holdings(args: argparse.Namespace) -> int:
     ws = _workspace(args)
     ledger = load_ledger(_require(ws.ledger, "operations log"))
@@ -617,6 +670,8 @@ def main(argv: Sequence[str] | None = None, ask: Ask = _ask) -> int:
             return _holdings(args)
         if args.command == "tax":
             return _tax(args)
+        if args.command == "plan":
+            return _plan_cmd(args, ask)
         if args.command == "notify":
             return _notify(args)
         if args.command == "bot":

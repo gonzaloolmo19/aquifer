@@ -95,6 +95,9 @@ ETFs. It may be published for others and as a portfolio piece.
       `aquifer notify`), and the agent records what the investor reports.
     - A sale simulation (`aquifer tax`, `/impuestos`, `estimate_sale`) answers "how much tax
       if I sell this?" without recording anything.
+    - The agent learns the files from `guide(topic)`, short texts written for a model. It
+      can propose a plan change with `check_plan`, but only the investor applies it
+      (`aquifer plan apply`). In Docker, `plan.toml` is mounted read-only.
 
 ## The original Phase 1 specification
 

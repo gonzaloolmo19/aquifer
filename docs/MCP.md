@@ -18,7 +18,9 @@ and the agent calls the tools below.
 
 | Tool | What it does | Writes |
 |---|---|---|
+| `guide(topic?)` | How aquifer works: overview, plan, operations, taxes, prices, reminders | No |
 | `plan` | Assets with alias, kind and target; the usual contribution | No |
+| `check_plan(text)` | Validate a proposed `plan.toml`; show what changes and this month's orders under it | Saves `plan.proposed.toml` |
 | `status` | Value, gains, weights against bands, money in transit, whether anything is due | No |
 | `recommend(amount?)` | Orders for a contribution: the plan's, another amount, or 0 | No |
 | `check(refresh_prices?)` | The periodic check; `needs_attention` and its reasons | Prices |
@@ -34,8 +36,42 @@ and the agent calls the tools below.
   `aquifer schema`), and a short English `summary`. The agent answers you in your language.
 - **Errors** come back as plain sentences the agent can relay, such as "operation 2: sell of
   99 units of scv, but only 36 are held".
-- **`--read-only`** keeps only the reading tools. `check` then uses the stored prices.
-- **The plan is read-only.** It is your decision, so you edit `plan.toml` by hand.
+- **`--read-only`** keeps only the reading tools. `check` then uses the stored prices, and
+  `check_plan` saves nothing.
+
+### What the agent knows
+
+- **How to use each tool:** every client hands the model the tool names, descriptions and
+  parameter types. The descriptions say when to use each one, for example "call
+  `fetch_prices` before `recommend`" or "call `confirm` only after the investor agrees".
+- **The rules:** the server sends instructions when the agent connects: preview before
+  writing, units from the broker and not from estimates, why ETFs are not sold. Some clients
+  add them to the model's context; for the others, the key rules are repeated in the tool
+  descriptions.
+- **How the files work:** `guide(topic)` gives short explanations written for a model:
+  - `overview`: what aquifer does and how it decides;
+  - `plan`: every field of `plan.toml`, the rules, and typical changes;
+  - `operations`, `taxes`, `prices`;
+  - `reminders`: `notify`, Hermes cron, `config.toml`.
+
+  So the agent can answer "what is `transfer_cost`?" or help you add a fund without
+  guessing.
+
+### Changing the plan
+
+The plan is your decision, so agents cannot write it. They can help you change it:
+
+1. You ask, for example "add a bond fund with 10 % and take it from world".
+2. The agent reads `guide("plan")`, writes the complete new file and calls `check_plan`.
+   It tells you:
+   - what is wrong, if anything: weights that do not add up to 100 %, an asset you hold
+     that the new plan drops, an ETF in a transfer group;
+   - what changes;
+   - where this month's money would go under the new plan.
+3. A valid proposal is saved as `plan.proposed.toml` in the data folder, next to the plan.
+4. You apply it with `aquifer plan apply plan.proposed.toml`, which shows the changes again
+   and asks. Or you replace `plan.toml` with it yourself. The old plan stays as
+   `plan.toml.bak`.
 
 ### How writing works
 
@@ -70,7 +106,15 @@ services:
   hermes:
     volumes:
       - /volume1/aquifer:/data/aquifer        # plan.toml, ledger.csv, prices.csv, config.toml
+      - /volume1/aquifer/plan.toml:/data/aquifer/plan.toml:ro   # the plan, read-only
 ```
+
+**Why the second line.** Hermes has its own terminal and file tools. Without it, Hermes
+could edit `plan.toml` directly, bypassing aquifer and its checks. `:ro` makes the plan
+read-only inside the container, whatever the agent does. The rest of the folder must stay
+writable: aquifer writes the log, the prices and the proposals there. Apply a proposal from
+outside the container: from your computer through the NAS share, or with the NAS file
+manager.
 
 **2. Install aquifer without changing the image.** Put a virtual environment inside a
 mounted folder, so it survives updates of the Hermes image:
@@ -229,6 +273,10 @@ shell's `PATH`.
   - the `.bak` copy and `preview_undo`;
   - `--read-only`;
   - the Hermes approval of `confirm` described above.
+- **Agents with their own file tools,** like Hermes, could edit the files directly. The
+  read-only mount of `plan.toml` closes that for the plan. The log stays writable, so keep
+  its `.bak` copy and, ideally, a backup of the folder ([`KNOWN_ISSUES.md`](KNOWN_ISSUES.md)
+  N22).
 - **The lock between writers** (agent, bot, CLI) works when they share the folder on the
   same machine, also across containers. Through a network share (SMB, NFS) it may not:
   avoid writing from two machines at once ([`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) N20).

@@ -29,6 +29,7 @@ from aquifer.service import (
     Overview,
     PendingWrite,
     PlanInfo,
+    PlanReview,
     PriceReport,
     SaleEstimate,
     Service,
@@ -56,7 +57,11 @@ Rules:
 4. aquifer does not advise selling ETFs to rebalance, because the sale is taxed; a large
    drift alert is information for the investor, not an order. Fund-to-fund transfers
    (traspasos) are tax-free in Spain and are advised when a band is breached.
-5. The plan (assets and targets) is read-only; the investor edits it by hand.
+5. The plan (assets and targets) is read-only. To help change it, read guide("plan"),
+   draft the complete new plan.toml, call check_plan, show the investor the changes and
+   problems, and tell them how to apply it. Never edit the investor's files directly.
+6. When unsure how something works, call guide (topics: overview, plan, operations, taxes,
+   prices, reminders) before answering.
 
 Monthly contribution: fetch_prices, then recommend; tell the investor the orders; when they
 report what they executed, preview_operations with all of it, show the summary, confirm.
@@ -95,6 +100,25 @@ def build_server(service: Service, *, read_only: bool = False) -> MCPServer:
         """The investor's plan: each asset with its alias, kind (fund or ETF) and target
         weight, and the usual monthly contribution. Read-only."""
         return service.plan()
+
+    @server.tool(annotations=_READ)
+    @_tool_errors
+    def guide(topic: str | None = None) -> str:
+        """How aquifer works, for answering the investor and helping with their files.
+        Topics: overview, plan (plan.toml fields and rules), operations, taxes, prices,
+        reminders (notify, Hermes cron, config.toml). Without a topic, the list."""
+        return service.guide(topic)
+
+    @server.tool(annotations=_READ if read_only else ToolAnnotations(
+        read_only_hint=False, destructive_hint=False, idempotent_hint=True,
+        open_world_hint=False))
+    @_tool_errors
+    def check_plan(text: str) -> PlanReview:
+        """Check a complete proposed plan.toml (pass the whole file as text) without applying
+        it: validation problems, what changes against the current plan, and this month's
+        orders under it. A valid proposal is saved as plan.proposed.toml (not in read-only
+        mode); the investor applies it. Read guide("plan") first."""
+        return service.check_plan(text, save=not read_only)
 
     @server.tool(annotations=_READ)
     @_tool_errors

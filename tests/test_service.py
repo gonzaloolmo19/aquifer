@@ -5,13 +5,16 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
 
-from aquifer.io import load_ledger, load_prices
-from aquifer.service import PENDING_FILE, OperationInput, Service, ServiceError
+from aquifer.contracts.config import Config
+from aquifer.guide import TOPICS
+from aquifer.io import load_ledger, load_prices, parse_plan
+from aquifer.service import PENDING_FILE, PROPOSAL_FILE, OperationInput, Service, ServiceError
 from aquifer.sources import SourceError
 from aquifer.workspace import Workspace, init_workspace
 
@@ -236,3 +239,67 @@ def test_prices_are_fetched_and_a_jump_waits_for_confirmation(home: Path) -> Non
     assert service(home, Web({**STEADY, TREND: 150.0})).fetch_prices().accept_token is None
     with pytest.raises(ServiceError, match="disabled"):
         Service(Workspace.locate(home), Clock(), None).fetch_prices()
+
+
+# ---------------------------------------------------------------------- guide and plan proposals
+
+
+def example(text: str) -> str:
+    """The indented example block of a guide text, unindented."""
+    lines = [line[4:] for line in text.splitlines() if line.startswith("    ")]
+    return "\n".join(lines) + "\n"
+
+
+def test_the_guide_lists_topics_and_its_examples_are_valid(home: Path) -> None:
+    svc = service(home)
+    listing = svc.guide()
+    for topic in TOPICS:
+        assert f"- {topic}: " in listing
+        assert svc.guide(topic.upper()) == TOPICS[topic][1]
+    with pytest.raises(ServiceError, match="unknown topic 'tax'; topics: overview"):
+        svc.guide("tax")
+    plan = parse_plan(example(TOPICS["plan"][1]))
+    assert plan.assets[0].alias == "world" and plan.contribution is not None
+    config = Config.model_validate(tomllib.loads(example(TOPICS["reminders"][1])))
+    assert config.telegram.language == "es" and config.schedule[0].on == 5
+
+
+BONDS = '''[[assets]]
+isin = "ZZ0000000057"
+name = "Bond fund"
+alias = "bonds"
+kind = "fund"
+target_weight = 0.1
+'''
+
+
+def test_check_plan_saves_a_valid_proposal_and_never_touches_the_plan(home: Path) -> None:
+    svc = service(home)
+    text = PLAN.replace("target_weight = 0.6\n", "target_weight = 0.5\n") + BONDS
+    review = svc.check_plan(text)
+    assert review.valid and review.problems == ()
+    assert review.changes == ("add bonds (Bond fund, fund), target 10.0%",
+                              "world: target_weight: 60.0% → 50.0%")
+    assert review.recommendation is not None and "orders under the proposed plan" in review.summary
+    assert review.proposal_file == str(home / PROPOSAL_FILE)
+    assert (home / PROPOSAL_FILE).read_text() == text
+    assert not (home / (PROPOSAL_FILE + ".bak")).exists()
+    assert (home / "plan.toml").read_text() == PLAN
+    same = svc.check_plan(PLAN, save=False)
+    assert same.valid and same.changes == () and same.proposal_file is None
+    assert "No changes" in same.summary
+
+
+@pytest.mark.parametrize(("text", "problem"), [
+    (PLAN.replace("target_weight = 0.6", "target_weight = 0.7"), "must sum to 1"),
+    (PLAN.split('[[assets]]\nisin = "ZZ0000000040"')[0].replace(
+        "target_weight = 0.2\n", "target_weight = 0.4\n", 1),
+     "scv is held (35 units) but is not in the plan"),
+    ("schema_version = 1\n[[assets]\n", "not valid TOML"),
+    (PLAN.replace('kind = "etf"', 'kind = "etf"\ntransfer_group = "funds"'), "cannot be in a"),
+])
+def test_check_plan_explains_what_is_wrong(home: Path, text: str, problem: str) -> None:
+    review = service(home).check_plan(text)
+    assert not review.valid and review.proposal_file is None
+    assert any(problem in p for p in review.problems), review.problems
+    assert not (home / PROPOSAL_FILE).exists()

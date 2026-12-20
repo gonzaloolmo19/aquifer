@@ -54,6 +54,8 @@ aquifer buy scv 12.5 1040     # record what you executed: units, then EUR paid w
 | `undo` | Remove the last recorded operation (the last row of the file) |
 | `history [-n N]` | The last N operations |
 | `tax ASSET UNITS` / `tax ASSET --eur EUR` | Gain and estimated tax of a sale, without recording it (FIFO, counting what you already realised this year) |
+| `plan check FILE` | Validate a proposed plan against your data: problems, changes, this month's orders under it |
+| `plan apply FILE` | The same, then replace `plan.toml` with it after asking (old copy in `plan.toml.bak`) |
 | `holdings` | Lots with acquisition date and cost |
 | `schema --out DIR` | JSON Schemas of the file formats |
 | `notify recommend\|check` | Run a scheduled task once and send its message to Telegram, or print it with `--stdout` ([`BOT.md`](BOT.md)) |

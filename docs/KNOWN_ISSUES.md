@@ -632,6 +632,16 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
   - In Hermes, `confirm` can sit alone behind a `trust: untrusted` server entry, so each
     call needs the investor's approval (`docs/MCP.md`).
 
+### N22 — An agent with its own file tools can bypass the MCP server · Medium · Open (mitigated)
+- **Problem:** Some agents, Hermes among them, have terminal and file tools besides MCP. If
+  the data folder is reachable, such an agent could edit `plan.toml` or `ledger.csv`
+  directly. That skips the checks, the previews, `--read-only` and the read-only plan.
+- **Mitigation:**
+  - `docs/MCP.md` mounts `plan.toml` read-only (`:ro`) in the agent's container.
+  - The server instructions tell the agent never to edit the investor's files directly.
+- **Remaining:** the log and the prices must stay writable for aquifer. Their `.bak` copy
+  keeps only the previous version, so a backup of the data folder is advisable.
+
 ### N19 — A guided recording in progress is lost on restart · Low · By design
 The bot keeps the offers of orders in `bot_state.json`, so the *I've executed these* button
 survives a restart. The conversation itself, meaning the step reached and the answers given,

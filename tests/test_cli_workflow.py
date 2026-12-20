@@ -362,3 +362,27 @@ def test_tax_simulates_a_sale_without_recording(home: Path,
     assert run(home, "tax", "scv") == 2 and run(home, "tax", "scv", "60") == 2
     assert "only 50 are held" in capsys.readouterr().err
     assert (home / "ledger.csv").read_text() == before
+
+
+def test_plan_check_then_apply(home: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    seed(home)
+    proposed = home / "plan.proposed.toml"
+    proposed.write_text(PLAN.replace("amount = 500.0", "amount = 650.0"))
+    assert run(home, "plan", "check", "plan.proposed.toml") == 0
+    out = capsys.readouterr().out
+    assert "is valid" in out and "contribution amount: 500.0 → 650.0" in out
+    assert "New cash: 650.00" in out
+    assert (home / "plan.toml").read_text() == PLAN
+    assert run(home, "plan", "apply", str(proposed), ask=Answers(False)) == 1
+    assert (home / "plan.toml").read_text() == PLAN
+    answers = Answers(True)
+    assert run(home, "plan", "apply", "plan.proposed.toml", ask=answers) == 0
+    assert answers.questions == [f"Replace {home / 'plan.toml'} with plan.proposed.toml?"]
+    assert "amount = 650.0" in (home / "plan.toml").read_text()
+    assert (home / "plan.toml.bak").read_text() == PLAN
+    broken = home / "broken.toml"
+    broken.write_text(PLAN.replace('alias = "scv"\n', "").replace(
+        "target_weight = 0.2\ncost", "target_weight = 0.3\ncost"))
+    assert run(home, "plan", "apply", str(broken), "-y") == 2
+    assert "must sum to 1" in capsys.readouterr().out
+    assert "amount = 650.0" in (home / "plan.toml").read_text()

@@ -57,7 +57,9 @@ __all__ = [
     "load_prices",
     "load_recommendation",
     "load_state",
+    "parse_plan",
     "remove_last_operation",
+    "save_plan_text",
     "save_prices",
     "save_recommendation",
     "save_state",
@@ -102,15 +104,24 @@ def _errors(prefix: str, err: ValidationError) -> list[str]:
 
 def load_plan(path: Path) -> Plan:
     """Read and validate a plan file (TOML)."""
+    return parse_plan(path.read_text(encoding="utf-8-sig"), path.name)
+
+
+def parse_plan(text: str, name: str = "plan") -> Plan:
+    """Validate the text of a plan file; ``name`` labels the problems."""
     try:
-        with path.open("rb") as fh:
-            data = tomllib.load(fh)
+        data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as err:
-        raise InputError([f"{path.name}: not valid TOML: {err}"]) from None
+        raise InputError([f"{name}: not valid TOML: {err}"]) from None
     try:
         return Plan.model_validate(data)
     except ValidationError as err:
-        raise InputError(_errors(path.name, err)) from None
+        raise InputError(_errors(name, err)) from None
+
+
+def save_plan_text(text: str, path: Path) -> Path | None:
+    """Replace a plan file with ``text`` (already checked), keeping ``<name>.bak``."""
+    return _replace_text(path, text if text.endswith("\n") else text + "\n")
 
 
 def load_config(path: Path) -> Config:

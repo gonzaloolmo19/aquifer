@@ -25,7 +25,8 @@ from aquifer.service import Service  # noqa: E402
 
 T = TypeVar("T")
 
-READING = {"plan", "status", "recommend", "history", "holdings", "estimate_sale", "check"}
+READING = {"plan", "status", "recommend", "history", "holdings", "estimate_sale", "check",
+           "guide", "check_plan"}
 WRITING = {"fetch_prices", "preview_operations", "preview_undo", "confirm"}
 
 
@@ -114,3 +115,29 @@ def test_a_real_stdio_session(home: Path) -> None:
     assert tools == READING
     assert instructions.startswith(INSTRUCTIONS[:60]) and "read-only" in instructions
     assert [a["alias"] for a in plan.structured_content["assets"]] == ["world", "trend", "scv"]
+
+
+def test_guide_and_check_plan_through_mcp(home: Path) -> None:
+    async def body(client: Client) -> tuple[Any, Any, Any]:
+        topics = await client.call_tool("guide", {})
+        plan_text = (home / "plan.toml").read_text()
+        review = await client.call_tool("check_plan", {"text": plan_text.replace(
+            "amount = 500.0", "amount = 700.0")})
+        unknown = await client.call_tool("guide", {"topic": "astrology"})
+        return topics, review, unknown
+
+    topics, review, unknown = run(home, body)
+    assert "- plan: " in topics.content[0].text
+    assert review.structured_content["valid"] is True
+    assert review.structured_content["changes"] == ["contribution amount: 500.0 → 700.0"]
+    assert (home / "plan.proposed.toml").exists()
+    assert unknown.is_error and "topics: overview" in unknown.content[0].text
+
+
+def test_read_only_check_plan_saves_nothing(home: Path) -> None:
+    async def body(client: Client) -> Any:
+        return await client.call_tool("check_plan", {"text": (home / "plan.toml").read_text()})
+
+    review = run(home, body, read_only=True)
+    assert review.structured_content["proposal_file"] is None
+    assert not (home / "plan.proposed.toml").exists()
