@@ -15,24 +15,28 @@ day_of_month = 1
 [[assets]]
 isin = "ZZ0000000016"
 name = "Global equity index fund"
+alias = "world"
 kind = "fund"
 target_weight = 0.50
 
 [[assets]]
 isin = "ZZ0000000024"
 name = "Emerging markets index fund"
+alias = "em"
 kind = "fund"
 target_weight = 0.10
 
 [[assets]]
 isin = "ZZ0000000032"
 name = "Euro bond index fund"
+alias = "bonds"
 kind = "fund"
 target_weight = 0.25
 
 [[assets]]
 isin = "ZZ0000000040"
 name = "Small cap ETF"
+alias = "small"
 kind = "etf"
 target_weight = 0.15
 cost = 0.0005            # half the bid-ask spread
