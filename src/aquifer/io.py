@@ -48,6 +48,7 @@ __all__ = [
     "Ledger",
     "LedgerChangedError",
     "append_operation",
+    "append_operations",
     "export_schemas",
     "files_digest",
     "load_config",
@@ -326,11 +327,23 @@ def append_operation(op: Operation, path: Path, expected_digest: str | None = No
     Raises:
         LedgerChangedError: The log changed after the check.
     """
+    return append_operations([op], path, expected_digest)
+
+
+def append_operations(
+    ops: Sequence[Operation], path: Path, expected_digest: str | None = None
+) -> Path | None:
+    """Append several operations in one write: all of them or none.
+
+    Same rules as :func:`append_operation`.
+    """
     with _locked(path):
         if expected_digest is not None and file_digest(path) != expected_digest:
             raise LedgerChangedError([f"{path.name} changed since the preview; run again"])
         text = path.read_text(encoding="utf-8") if path.exists() else ""
-        return _replace_text(path, _with_operation(text, op))
+        for op in ops:
+            text = _with_operation(text, op)
+        return _replace_text(path, text)
 
 
 def remove_last_operation(

@@ -95,7 +95,7 @@ class Telegram:
         return list(result or [])
 
     def send(self, chat_id: int, text: str, buttons: Sequence[Button] = ()) -> int:
-        """Send a message, with optional inline buttons in one row; return its id."""
+        """Send a message, with optional inline buttons; return its id."""
         result = self.call("sendMessage", {"chat_id": chat_id, "text": text[:MAX_TEXT],
                                            "reply_markup": _keyboard(buttons)})
         return int(result["message_id"])
@@ -116,7 +116,8 @@ class Telegram:
 
 
 def _keyboard(buttons: Sequence[Button]) -> dict[str, Any] | None:
+    """Up to two buttons side by side; more, one per row so the labels fit."""
     if not buttons:
         return None
-    return {"inline_keyboard": [[{"text": label, "callback_data": data}
-                                 for label, data in buttons]]}
+    keys = [{"text": label, "callback_data": data} for label, data in buttons]
+    return {"inline_keyboard": [keys] if len(keys) <= 2 else [[k] for k in keys]}

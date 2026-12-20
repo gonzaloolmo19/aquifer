@@ -103,6 +103,30 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "menu_transfer": "record a fund transfer",
         "menu_undo": "remove the last operation",
         "menu_history": "last operations",
+        # guided recording
+        "flow_executed": "✅ I've executed these",
+        "flow_arrived": "📥 A transfer arrived",
+        "flow_skip": "⏭ Skip",
+        "flow_confirm": "✅ Record all",
+        "step_buy": "{n}/{total} · {label}: how many units did you get, and how much did you pay "
+                    "in total?\nAdvised: {amount} EUR (~{units} units).\nAnswer \"units EUR\", "
+                    "or only the units if you paid {amount} EUR.",
+        "step_transfer_out": "{n}/{total} · Transfer {source} → {target} of ~{amount} EUR: how "
+                             "many units of {source} were redeemed, and for how much?\nAnswer "
+                             "\"units EUR\", or only the units if it was {amount} EUR.",
+        "step_transfer_in": "{n}/{total} · Transfer of {amount} EUR from {source} to {target}: "
+                            "how many units of {target} arrived?\nAnswer with the units.",
+        "answer_buy": "Answer \"units EUR\" (e.g. 5.83 350), or only the units; a date may "
+                      "follow.",
+        "answer_transfer_out": "Answer \"units EUR\" (e.g. 20 1259.40), or only the units; a "
+                               "date may follow.",
+        "answer_transfer_in": "Answer with the units received (e.g. 12.6); a date may follow.",
+        "summary_head": "To record:",
+        "flow_nothing": "Nothing to record.",
+        "flow_no_arrivals": "No fund transfer is in transit.",
+        "flow_recorded": "✅ Recorded {count} operations.",
+        "flow_transit": "When the units reach {target}, press \"📥 A transfer arrived\" "
+                        "(it also appears in /status).",
     },
     "es": {
         "status_head": "💼 {value} € · plusvalía latente {gain} ({share})",
@@ -186,6 +210,32 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "menu_transfer": "registra un traspaso entre fondos",
         "menu_undo": "elimina la última operación",
         "menu_history": "últimas operaciones",
+        "flow_executed": "✅ Ya lo he ejecutado",
+        "flow_arrived": "📥 Ha llegado un traspaso",
+        "flow_skip": "⏭ Omitir",
+        "flow_confirm": "✅ Registrar todo",
+        "step_buy": "{n}/{total} · {label}: ¿cuántas participaciones recibiste y cuánto pagaste "
+                    "en total?\nRecomendado: {amount} € (~{units} participaciones).\nResponde "
+                    "«participaciones euros», o solo las participaciones si pagaste {amount} €.",
+        "step_transfer_out": "{n}/{total} · Traspaso {source} → {target} de ~{amount} €: "
+                             "¿cuántas participaciones de {source} se reembolsaron y por "
+                             "cuánto?\nResponde «participaciones euros», o solo las "
+                             "participaciones si fueron {amount} €.",
+        "step_transfer_in": "{n}/{total} · Traspaso de {amount} € de {source} a {target}: "
+                            "¿cuántas participaciones de {target} han llegado?\nResponde con "
+                            "las participaciones.",
+        "answer_buy": "Responde «participaciones euros» (p. ej. 5,83 350), o solo las "
+                      "participaciones; puedes añadir una fecha.",
+        "answer_transfer_out": "Responde «participaciones euros» (p. ej. 20 1259,40), o solo "
+                               "las participaciones; puedes añadir una fecha.",
+        "answer_transfer_in": "Responde con las participaciones recibidas (p. ej. 12,6); puedes "
+                              "añadir una fecha.",
+        "summary_head": "Para registrar:",
+        "flow_nothing": "Nada que registrar.",
+        "flow_no_arrivals": "No hay ningún traspaso en tránsito.",
+        "flow_recorded": "✅ Registradas {count} operaciones.",
+        "flow_transit": "Cuando las participaciones lleguen a {target}, pulsa «📥 Ha llegado un "
+                        "traspaso» (también aparece en /estado).",
     },
 }
 

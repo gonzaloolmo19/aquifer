@@ -10,6 +10,7 @@ import datetime as dt
 import json
 import re
 import string
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -18,13 +19,35 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 
-from aquifer.bot.app import COMMANDS, MENU, Bot, discover_chats, parse_date, parse_number
+from aquifer.bookkeeping import make_operation
+from aquifer.bot.app import (
+    COMMANDS,
+    MENU,
+    OFFER_DAYS,
+    Bot,
+    _Reply,
+    discover_chats,
+    parse_date,
+    parse_number,
+)
+from aquifer.bot.flow import AnswerError, Step, parse_answer
 from aquifer.bot.i18n import MESSAGES, money, pct, t, units
 from aquifer.bot.render import render_recommendation, render_status
 from aquifer.bot.telegram import Telegram, TelegramError
 from aquifer.cli import main
+from aquifer.contracts import OrderAdvice, Plan
 from aquifer.contracts.config import DEFAULT_JOBS, Config, Job
-from aquifer.io import InputError, load_config, load_ledger, load_prices, load_state
+from aquifer.contracts.ledger import Operation
+from aquifer.io import (
+    InputError,
+    LedgerChangedError,
+    append_operations,
+    file_digest,
+    load_config,
+    load_ledger,
+    load_prices,
+    load_state,
+)
 from aquifer.schedule import due_jobs, last_slot
 from aquifer.sources import SourceError
 from aquifer.tasks import run_task
@@ -151,8 +174,8 @@ class FakeTelegram:
         return update
 
     def buttons(self) -> list[tuple[str, str]]:
-        markup = self.sent()[-1].get("reply_markup") or {"inline_keyboard": [[]]}
-        return [(b["text"], b["callback_data"]) for b in markup["inline_keyboard"][0]]
+        markup = self.sent()[-1].get("reply_markup") or {"inline_keyboard": []}
+        return [(b["text"], b["callback_data"]) for row in markup["inline_keyboard"] for b in row]
 
 
 class Clock:
@@ -603,3 +626,227 @@ def test_a_refused_message_is_skipped_but_an_outage_is_retried(home: Path) -> No
     with pytest.raises(TelegramError):
         bot.poll(0)
     assert load_state(Workspace.locate(home).state)["offset"] == 2
+
+
+# ---------------------------------------------------------------------- guided recording
+
+
+def press_labelled(fake: FakeTelegram, label: str, chat: int = CHAT) -> None:
+    """Press the button with this label on the last message that has one."""
+    for method, payload in reversed(fake.calls):
+        if method != "sendMessage" or not payload.get("reply_markup"):
+            continue
+        for row in payload["reply_markup"]["inline_keyboard"]:
+            for button in row:
+                if button["text"] == label:
+                    fake.press(button["callback_data"], chat=chat)
+                    return
+    raise AssertionError(f"no button {label!r}")
+
+
+def ledger_ops(home: Path) -> tuple[Operation, ...]:
+    return load_ledger(Workspace.locate(home).ledger).operations
+
+
+def test_parse_answer() -> None:
+    plan = Plan.model_validate(tomllib.loads(PLAN))
+    today = dt.date(2026, 12, 18)
+    buy = Step("buy", WORLD, None, 299.996, 5.0)
+    op = parse_answer(plan, buy, "5,83", today)
+    assert (op.kind, op.units, op.amount, op.date) == ("buy", 5.83, 300.0, today)
+    op = parse_answer(plan, buy, "5.83 301,20 1/12/2026", today)
+    assert (op.amount, op.date) == (301.2, dt.date(2026, 12, 1))
+    out = parse_answer(plan, Step("transfer_out", TREND, WORLD, 900.0), "15 901", today)
+    assert (out.kind, out.isin, out.counterparty, out.amount) == (
+        "transfer_out", WORLD, TREND, 901.0)
+    arrival = parse_answer(plan, Step("transfer_in", TREND, WORLD, 900.0), "9", today)
+    assert (arrival.kind, arrival.isin, arrival.counterparty, arrival.amount) == (
+        "transfer_in", TREND, WORLD, None)
+    for step, text, key in ((buy, "", "answer_buy"), (buy, "1 2 3", "answer_buy"),
+                            (buy, "x", "bad_number"), (buy, "1 0", "bad_number"),
+                            (buy, "1 2 31/02/2026", "bad_date"),
+                            (Step("transfer_in", TREND, WORLD, 9.0), "1 2", "answer_transfer_in")):
+        with pytest.raises(AnswerError) as err:
+            parse_answer(plan, step, text, today)
+        assert err.value.key == key
+
+
+def test_executed_orders_are_asked_one_by_one_then_recorded_together(home: Path) -> None:
+    bot, fake, _ = make_bot(home, FRIDAY)
+    fake.message("/recomendar 600")
+    bot.poll(0)
+    orders = [line for line in fake.texts()[-1].splitlines() if line.startswith("→")]
+    assert len(orders) >= 2
+    press_labelled(fake, "✅ Ya lo he ejecutado")
+    bot.poll(0)
+    first = fake.sent()[-1]["text"]
+    assert first.startswith(f"1/{len(orders)} · ") and "Recomendado:" in first
+    assert [label for label, _ in fake.buttons()] == ["⏭ Omitir", "✖️ Cancelar"]
+    fake.message("abc")  # wrong: asked again, nothing collected
+    bot.poll(0)
+    assert fake.sent()[-1]["text"].startswith("❌ 'abc' no es un número positivo.")
+    assert f"1/{len(orders)} · " in fake.sent()[-1]["text"]
+    fake.message("2")  # units only: the advised amount
+    bot.poll(0)
+    fake.message("1,5 120,40 17/12/2026")
+    bot.poll(0)
+    for _ in orders[2:]:
+        press_labelled(fake, "⏭ Omitir")
+        bot.poll(0)
+    summary = fake.sent()[-1]["text"]
+    assert summary.startswith("Para registrar:") and summary.count("🛒") == 2
+    assert [label for label, _ in fake.buttons()] == ["✅ Registrar todo", "✖️ Cancelar"]
+    assert len(ledger_ops(home)) == 3
+    press_labelled(fake, "✅ Registrar todo")
+    bot.poll(0)
+    new = ledger_ops(home)[3:]
+    assert [(o.kind, o.units) for o in new] == [("buy", 2.0), ("buy", 1.5)]
+    assert new[1].amount == 120.4 and new[1].date == dt.date(2026, 12, 17)
+    assert "✅ Registradas 2 operaciones." in fake.texts()[-1]
+    assert load_state(Workspace.locate(home).state)["offers"] == {}
+    press_labelled(fake, "✅ Ya lo he ejecutado")  # the offer was used
+    bot.poll(0)
+    assert fake.calls[-1] == ("answerCallbackQuery",
+                              {"callback_query_id": "cb", "text": t("es", "expired")})
+
+
+def test_a_wrong_figure_is_refused_at_its_step(home: Path) -> None:
+    bot, fake, _ = make_bot(home, FRIDAY)
+    fake.message("/recomendar 600")
+    bot.poll(0)
+    press_labelled(fake, "✅ Ya lo he ejecutado")
+    bot.poll(0)
+    stale_skip = fake.buttons()[0][1]
+    fake.message("1 100 2027-01-01")
+    bot.poll(0)
+    assert "future" in fake.sent()[-1]["text"] and "1/" in fake.sent()[-1]["text"]
+    fake.message("1 200")  # +233 % from the last price: accepted, with a warning later
+    bot.poll(0)
+    fake.press(stale_skip)  # the skip of step 1, pressed after it was answered
+    bot.poll(0)
+    assert fake.calls[-1][1].get("text") == t("es", "expired")
+    press_labelled(fake, "✖️ Cancelar")
+    bot.poll(0)
+    assert fake.texts()[-1] == t("es", "cancelled")
+    fake.message("2")  # no session any more
+    bot.poll(0)
+    assert fake.texts()[-1] == t("es", "unknown_command")
+    assert len(ledger_ops(home)) == 3
+
+
+def test_skipping_everything_records_nothing(home: Path) -> None:
+    bot, fake, _ = make_bot(home, FRIDAY)
+    fake.message("/recommend 600")
+    bot.poll(0)
+    press_labelled(fake, "✅ Ya lo he ejecutado")
+    bot.poll(0)
+    while fake.sent()[-1]["text"][0].isdigit():
+        press_labelled(fake, "⏭ Omitir")
+        bot.poll(0)
+    assert fake.texts()[-1] == t("es", "flow_nothing")
+
+
+def test_the_summary_warns_and_a_changed_log_writes_nothing(home: Path) -> None:
+    bot, fake, _ = make_bot(home, FRIDAY)
+    fake.message("/recomendar 600")
+    bot.poll(0)
+    press_labelled(fake, "✅ Ya lo he ejecutado")
+    bot.poll(0)
+    fake.message("1 200")
+    bot.poll(0)
+    while fake.sent()[-1]["text"][0].isdigit():
+        press_labelled(fake, "⏭ Omitir")
+        bot.poll(0)
+    assert "⚠️" in fake.sent()[-1]["text"] and "check the units" in fake.sent()[-1]["text"]
+    with Workspace.locate(home).ledger.open("a") as fh:
+        fh.write(f"2026-12-02,buy,{SCV},1,80\n")
+    press_labelled(fake, "✅ Registrar todo")
+    bot.poll(0)
+    assert "changed since the preview" in fake.texts()[-1]
+    assert len(ledger_ops(home)) == 4
+
+
+def test_the_scheduled_orders_survive_a_restart(home: Path) -> None:
+    when = dt.datetime(2027, 1, 5, 9, 0, 30, tzinfo=MADRID)
+    web = Web(STEADY, day="2027-01-04")
+    bot, fake, _ = make_bot(home, when, web)
+    bot.tick()
+    ((label, go),) = fake.buttons()
+    assert label == "✅ Ya lo he ejecutado"
+    later = when + dt.timedelta(days=2)
+    bot2, fake2, _ = make_bot(home, later, web)
+    fake2.press(go)
+    bot2.poll(0)
+    assert fake2.sent()[-1]["text"].startswith("1/")
+    bot3, fake3, _ = make_bot(home, when + dt.timedelta(days=OFFER_DAYS + 1), web)
+    fake3.updates.append({"update_id": 1})  # already read by bot2: ids go on growing
+    fake3.press(go)
+    bot3.poll(0)
+    assert fake3.calls[-1][1].get("text") == t("es", "expired")
+
+
+def test_a_transfer_is_recorded_out_then_in(home: Path) -> None:
+    bot, fake, _ = make_bot(home, FRIDAY)
+    order = OrderAdvice(kind="transfer", target=TREND, target_name="Trend fund", amount=900.0,
+                        source=WORLD, source_name="World fund")
+    reply = _Reply("orders")
+    bot._offer_orders(reply, [order], CHAT)
+    bot._send(CHAT, reply)
+    press_labelled(fake, "✅ Ya lo he ejecutado")
+    bot.poll(0)
+    assert fake.sent()[-1]["text"].startswith("1/1 · Traspaso world → trend de ~900,00 €")
+    fake.message("15 899,10")
+    bot.poll(0)
+    summary = fake.sent()[-1]["text"]
+    assert "Salida de traspaso: 15 participaciones de world" in summary
+    assert "Cuando las participaciones lleguen a trend" in summary
+    press_labelled(fake, "✅ Registrar todo")
+    bot.poll(0)
+    assert ledger_ops(home)[-1].kind == "transfer_out"
+    assert fake.texts()[-1].endswith(t("es", "recorded"))
+    fake.message("/estado")
+    bot.poll(0)
+    assert "en tránsito" in fake.sent()[-1]["text"]
+    press_labelled(fake, "📥 Ha llegado un traspaso")
+    bot.poll(0)
+    assert fake.sent()[-1]["text"].startswith("1/1 · Traspaso de 899,10 € de world a trend")
+    fake.message("9 1 2")
+    bot.poll(0)
+    assert t("es", "answer_transfer_in") in fake.sent()[-1]["text"]
+    fake.message("9")
+    bot.poll(0)
+    press_labelled(fake, "✅ Registrar todo")
+    bot.poll(0)
+    last = ledger_ops(home)[-1]
+    assert (last.kind, last.isin, last.counterparty, last.units) == (
+        "transfer_in", TREND, WORLD, 9.0)
+    fake.message("/estado")
+    bot.poll(0)
+    assert fake.buttons() == []
+
+
+def test_no_transfer_in_transit(home: Path) -> None:
+    bot, fake, _ = make_bot(home, FRIDAY)
+    fake.press("ar:")
+    bot.poll(0)
+    assert fake.calls[-1] == ("answerCallbackQuery",
+                              {"callback_query_id": "cb", "text": t("es", "flow_no_arrivals")})
+
+
+def test_operations_are_appended_together_or_not_at_all(tmp_path: Path) -> None:
+    plan = Plan.model_validate(tomllib.loads(PLAN))
+    log = tmp_path / "ledger.csv"
+    ops = [make_operation(plan, "buy", "world", 1.0, 60.0, dt.date(2026, 1, d)) for d in (1, 2)]
+    with pytest.raises(LedgerChangedError):
+        append_operations(ops, log, expected_digest="0" * 64)
+    assert not log.exists()
+    append_operations(ops, log, expected_digest=file_digest(log))
+    assert load_ledger(log).operations == tuple(ops)
+
+
+def test_three_buttons_go_one_per_row() -> None:
+    fake = FakeTelegram()
+    Telegram("TOKEN", post=fake).send(1, "hi", [("a", "1"), ("b", "2"), ("c", "3")])
+    assert fake.sent()[0]["reply_markup"]["inline_keyboard"] == [
+        [{"text": "a", "callback_data": "1"}], [{"text": "b", "callback_data": "2"}],
+        [{"text": "c", "callback_data": "3"}]]

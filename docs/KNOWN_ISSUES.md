@@ -613,6 +613,13 @@ One process polls Telegram and runs the schedule in turn. A price refresh, about
 per asset, delays the answer to a command sent meanwhile. Telegram keeps the message, so
 nothing is lost. Threads would add locking for little gain at this scale.
 
+### N19 — A guided recording in progress is lost on restart · Low · By design
+The bot keeps the offers of orders in `bot_state.json`, so the *I've executed these* button
+survives a restart. The conversation itself, meaning the step reached and the answers given,
+lives in memory: a restart in the middle drops it, and nothing is written. Pressing the
+button again starts over. Persisting each answer would cost a write per message for a rare
+case.
+
 ### N18 — Appending to a hand-written log broke its columns · Medium · **Fixed**
 - **Where:** `aquifer.io.append_operation`.
 - **Problem:** The reader accepts a header with only some columns, in any order. The writer,

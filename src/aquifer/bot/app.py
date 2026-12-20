@@ -12,6 +12,10 @@ data folder, so a restart neither repeats nor loses a reminder.
   held back is shown first, with *Confirm* and *Cancel* buttons valid for
   :data:`CONFIRM_MINUTES`. The operations log is written only if it has not
   changed since the preview.
+* Guided recording (:mod:`aquifer.bot.flow`): a message with orders carries an
+  *I've executed these* button, valid for :data:`OFFER_DAYS`. It asks for the
+  real figures of each order, then shows them all for one confirmation. An
+  *A transfer arrived* button does the same for fund transfers in transit.
 """
 
 from __future__ import annotations
@@ -26,9 +30,25 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
 from aquifer.advice import recommend
-from aquifer.bookkeeping import OperationError, make_operation, pending_source, preview
+from aquifer.bookkeeping import (
+    OperationError,
+    Preview,
+    make_operation,
+    pending_source,
+    preview,
+)
+from aquifer.bot.flow import (
+    AnswerError,
+    Step,
+    parse_answer,
+    parse_date,
+    parse_number,
+    steps_for_arrivals,
+    steps_for_orders,
+)
 from aquifer.bot.i18n import t
 from aquifer.bot.render import (
+    render_batch,
     render_history,
     render_operation,
     render_preview,
@@ -36,17 +56,18 @@ from aquifer.bot.render import (
     render_recommendation,
     render_report,
     render_status,
+    render_step,
 )
 from aquifer.bot.telegram import Button, Telegram, TelegramError
 from aquifer.contracts.config import Config, Job, Language
 from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
-from aquifer.contracts.recommendation import Recommendation
+from aquifer.contracts.recommendation import OrderAdvice, Recommendation
 from aquifer.holdings import LedgerError, replay
 from aquifer.io import (
     InputError,
-    append_operation,
+    append_operations,
     file_digest,
     load_ledger,
     load_plan,
@@ -61,12 +82,25 @@ from aquifer.sources import Getter, update_prices, with_jumps_accepted
 from aquifer.tasks import run_task
 from aquifer.workspace import Workspace
 
-__all__ = ["COMMANDS", "CONFIRM_MINUTES", "Bot", "discover_chats", "parse_date", "parse_number"]
+__all__ = [
+    "COMMANDS",
+    "CONFIRM_MINUTES",
+    "OFFER_DAYS",
+    "SESSION_MINUTES",
+    "Bot",
+    "discover_chats",
+    "parse_date",
+    "parse_number",
+]
 
 log = logging.getLogger("aquifer.bot")
 
 #: Minutes a confirmation button stays valid.
 CONFIRM_MINUTES: Final = 15
+#: Days the *I've executed these* button of a message with orders stays valid.
+OFFER_DAYS: Final = 14
+#: Minutes of silence after which a guided recording is dropped.
+SESSION_MINUTES: Final = 30
 #: Seconds Telegram holds a poll open when nothing happens.
 POLL_SECONDS: Final = 30
 #: Seconds between assets when fetching prices.
@@ -103,40 +137,6 @@ _IN: Final = {"in", "entrada"}
 # ---------------------------------------------------------------------------- parsing
 
 
-def parse_number(text: str) -> float:
-    """A positive number, with a dot or a comma for decimals.
-
-    With both, the last one is the decimal mark (``1.040,50`` and ``1,040.50``).
-
-    Raises:
-        ValueError: Not a positive finite number.
-    """
-    raw = text.strip()
-    if "," in raw and "." in raw:
-        decimal = "," if raw.rfind(",") > raw.rfind(".") else "."
-        raw = raw.replace("." if decimal == "," else ",", "").replace(",", ".")
-    else:
-        raw = raw.replace(",", ".")
-    if not re.fullmatch(r"\d+(\.\d+)?|\.\d+", raw):
-        raise ValueError(text)
-    value = float(raw)
-    if not value > 0.0:
-        raise ValueError(text)
-    return value
-
-
-def parse_date(text: str) -> dt.date:
-    """``YYYY-MM-DD`` or ``DD/MM/YYYY``.
-
-    Raises:
-        ValueError: Neither.
-    """
-    if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", text):
-        day, month, year = (int(x) for x in text.split("/"))
-        return dt.date(year, month, day)
-    return dt.date.fromisoformat(text)
-
-
 def _is_date(text: str) -> bool:
     try:
         parse_date(text)
@@ -160,10 +160,23 @@ class _Pending:
     chat_id: int
     expires: dt.datetime
     text: str
-    operation: Operation | None = None
+    operations: tuple[Operation, ...] = ()
     digest: str = ""
     jumps: tuple[PriceQuote, ...] = ()
     message_id: int | None = None
+    offer: str | None = None  # the offer of orders this records, removed once written
+
+
+@dataclass(slots=True)
+class _Session:
+    """A guided recording in progress in one chat."""
+
+    token: str
+    steps: list[Step]
+    expires: dt.datetime
+    offer: str | None = None
+    position: int = 0
+    collected: list[Operation] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -205,6 +218,7 @@ class Bot:
         self.chats = frozenset(config.telegram.chat_ids)
         self.state = load_state(ws.state)
         self.pending: dict[str, _Pending] = {}
+        self.sessions: dict[int, _Session] = {}
 
     # ------------------------------------------------------------------ main loop
 
@@ -278,6 +292,11 @@ class Bot:
             log.info("check: nothing needs attention")
             return
         reply = _Reply(render_report(self.lang, report))
+        rec = report.recommendation
+        if job.task == "recommend" or rec.has_transfers:
+            self._offer_orders(reply, rec.orders)
+        if report.stale_transfers:
+            reply.buttons.append((t(self.lang, "flow_arrived"), "ar:"))
         if report.prices is not None and report.prices.jumps:
             self._offer_jumps(reply, report.prices.jumps)
         self._broadcast(reply)
@@ -310,7 +329,15 @@ class Bot:
             log.info("ignored a message from chat %s (not in chat_ids)", chat)
             return
         if not text.startswith("/"):
-            self._send(chat, _Reply(t(self.lang, "unknown_command")))
+            session = self.sessions.get(chat)
+            if session is not None and session.expires >= self.clock():
+                try:
+                    reply = self._answer(chat, session, text)
+                except (InputError, OperationError, ValueError) as err:
+                    reply = _Reply(self._error(err))
+                self._send(chat, reply)
+            else:
+                self._send(chat, _Reply(t(self.lang, "unknown_command")))
             return
         self._send(chat, self.command(chat, text))
 
@@ -337,13 +364,18 @@ class Bot:
             return _Reply(t(self.lang, "help", assets=names))
         if what == "status":
             plan, rec = self._recommendation(0.0)
-            return _Reply(render_status(self.lang, rec, plan))
+            reply = _Reply(render_status(self.lang, rec, plan))
+            if any(a.in_transit for a in rec.assets):
+                reply.buttons.append((t(self.lang, "flow_arrived"), "ar:"))
+            return reply
         if what == "recommend":
             cash = None
             if args:
                 cash = 0.0 if re.fullmatch(r"0+([.,]0*)?", args[0]) else self._amount(args[0])
             plan, rec = self._recommendation(cash)
-            return _Reply(render_recommendation(self.lang, rec, plan))
+            reply = _Reply(render_recommendation(self.lang, rec, plan))
+            self._offer_orders(reply, rec.orders, chat)
+            return reply
         if what == "fetch":
             return self._fetch(chat)
         if what == "history":
@@ -438,7 +470,7 @@ class Bot:
         prices = load_prices(self.ws.prices) if self.ws.prices.exists() else ()
         pv = preview(plan, ops, prices, op, self._today())
         text = render_preview(self.lang, plan, pv)
-        return self._ask(_Pending("record", chat, self._expiry(), text, op, digest),
+        return self._ask(_Pending("record", chat, self._expiry(), text, (op,), digest),
                          t(self.lang, "confirm"))
 
     def _undo(self, chat: int) -> _Reply:
@@ -450,7 +482,7 @@ class Bot:
             f"{last.kind} {last.units:g} {last.isin} {last.date}")
         text = t(self.lang, "undo_head", operation=shown)
         return self._ask(
-            _Pending("undo", chat, self._expiry(), text, last, file_digest(self.ws.ledger)),
+            _Pending("undo", chat, self._expiry(), text, (last,), file_digest(self.ws.ledger)),
             t(self.lang, "undo_confirm"),
         )
 
@@ -460,7 +492,7 @@ class Bot:
         # chat 0: a scheduled message sent to every listed chat; any of them may answer.
         pending = _Pending("prices", chat or 0, self._expiry(), reply.text, jumps=tuple(jumps))
         token = self._remember(pending)
-        reply.buttons = [(t(self.lang, "accept_prices"), f"ok:{token}")]
+        reply.buttons.append((t(self.lang, "accept_prices"), f"ok:{token}"))
         reply.pending = pending
 
     def _ask(self, pending: _Pending, confirm: str) -> _Reply:
@@ -485,6 +517,144 @@ class Bot:
         if reply.pending is not None:
             reply.pending.message_id = message_id
 
+    # ------------------------------------------------------------------ guided recording
+
+    def _offer_orders(self, reply: _Reply, orders: Sequence[OrderAdvice],
+                      chat: int | None = None) -> None:
+        """Add an *I've executed these* button; the orders are kept in the state file."""
+        if not orders:
+            return
+        now = self.clock()
+        offers: dict[str, Any] = self.state.setdefault("offers", {})
+        for key in [k for k, o in offers.items() if self._expired(o.get("expires"), now)]:
+            del offers[key]
+        token = secrets.token_hex(6)
+        offers[token] = {
+            "chat": chat or 0,
+            "expires": (now + dt.timedelta(days=OFFER_DAYS)).isoformat(),
+            "orders": [o.model_dump(mode="json") for o in orders],
+        }
+        reply.buttons.append((t(self.lang, "flow_executed"), f"go:{token}"))
+
+    @staticmethod
+    def _expired(when: object, now: dt.datetime) -> bool:
+        try:
+            return dt.datetime.fromisoformat(str(when)) < now
+        except (TypeError, ValueError):  # unreadable, or the time zone setting changed
+            return True
+
+    def _start(self, chat: int, steps: list[Step], offer: str | None = None) -> _Reply:
+        """Begin a guided recording; it replaces any other in progress in the chat."""
+        session = _Session(secrets.token_hex(4), steps, self._session_expiry(), offer)
+        self.sessions[chat] = session
+        return self._question(session, load_plan(self.ws.plan))
+
+    def _session_expiry(self) -> dt.datetime:
+        return self.clock() + dt.timedelta(minutes=SESSION_MINUTES)
+
+    def _question(self, session: _Session, plan: Plan, before: str = "") -> _Reply:
+        step = session.steps[session.position]
+        text = render_step(self.lang, plan, step, session.position + 1, len(session.steps))
+        session.expires = self._session_expiry()
+        return _Reply(f"{before}\n\n{text}" if before else text, [
+            (t(self.lang, "flow_skip"), f"sk:{session.token}:{session.position}"),
+            (t(self.lang, "cancel"), f"cx:{session.token}"),
+        ])
+
+    def _answer(self, chat: int, session: _Session, text: str) -> _Reply:
+        """Read the answer to the current step; ask again if it is wrong."""
+        plan = load_plan(self.ws.plan)
+        step = session.steps[session.position]
+        try:
+            op = parse_answer(plan, step, text, self._today())
+            self._previews(plan, [*session.collected, op])
+        except AnswerError as err:
+            hint = t(self.lang, err.key, text=err.text) if err.text else t(self.lang, err.key)
+            return self._question(session, plan, f"❌ {hint}")
+        except (InputError, OperationError, ValueError) as err:
+            return self._question(session, plan, self._error(err))
+        session.collected.append(op)
+        session.position += 1
+        return self._next(chat, session, plan)
+
+    def _next(self, chat: int, session: _Session, plan: Plan) -> _Reply:
+        if session.position < len(session.steps):
+            return self._question(session, plan)
+        del self.sessions[chat]
+        if not session.collected:
+            return _Reply(t(self.lang, "flow_nothing"))
+        digest = file_digest(self.ws.ledger)
+        try:
+            previews = self._previews(plan, session.collected)
+        except (InputError, OperationError, ValueError) as err:
+            return _Reply(self._error(err))
+        text = render_batch(self.lang, plan, previews)
+        for op in session.collected:
+            if op.kind == "transfer_out" and op.counterparty is not None:
+                text += "\n\n" + t(self.lang, "flow_transit", target=plan.label(op.counterparty))
+        pending = _Pending("record", chat, self._expiry(), text, tuple(session.collected), digest,
+                           offer=session.offer)
+        return self._ask(pending, t(self.lang, "flow_confirm"))
+
+    def _previews(self, plan: Plan, ops: Sequence[Operation]) -> list[Preview]:
+        """Check ``ops`` in turn against the log, each after the ones before it."""
+        logged = list(load_ledger(self.ws.ledger).operations) if self.ws.ledger.exists() else []
+        prices = load_prices(self.ws.prices) if self.ws.prices.exists() else ()
+        out = []
+        for op in ops:
+            out.append(preview(plan, logged, prices, op, self._today()))
+            logged.append(op)
+        return out
+
+    def _arrivals(self) -> list[Step]:
+        ledger = load_ledger(self.ws.ledger)
+        try:
+            return steps_for_arrivals(replay(ledger.operations).pending)
+        except LedgerError as err:
+            raise ledger.locate(err) from None
+
+    def _flow_button(self, query: dict[str, Any], chat: int, action: str, data: str) -> None:
+        """Buttons of the guided recording: start, skip a step, cancel."""
+        message = query.get("message") or {}
+        if action in ("go", "ar"):
+            try:
+                if action == "go":
+                    offer = (self.state.get("offers") or {}).get(data)
+                    if (offer is None or self._expired(offer.get("expires"), self.clock())
+                            or offer.get("chat") not in (0, chat)):
+                        self.api.answer(query["id"], t(self.lang, "expired"))
+                        return
+                    orders = [OrderAdvice.model_validate(o) for o in offer["orders"]]
+                    steps, token = steps_for_orders(orders), data
+                else:
+                    steps, token = self._arrivals(), None
+                    if not steps:
+                        self.api.answer(query["id"], t(self.lang, "flow_no_arrivals"))
+                        return
+                reply = self._start(chat, steps, token)
+            except (InputError, OperationError, ValueError) as err:
+                reply = _Reply(self._error(err))
+            self.api.answer(query["id"])
+            self._send(chat, reply)
+            return
+        token, _, position = data.partition(":")
+        session = self.sessions.get(chat)
+        if (session is None or session.token != token or session.expires < self.clock()
+                or (action == "sk" and position != str(session.position))):
+            self.api.answer(query["id"], t(self.lang, "expired"))
+            return
+        self.api.answer(query["id"])
+        message_id = message.get("message_id")
+        if action == "cx":
+            del self.sessions[chat]
+            if isinstance(message_id, int):
+                self.api.edit(chat, message_id, t(self.lang, "cancelled"))
+            return
+        if isinstance(message_id, int):
+            self.api.edit(chat, message_id, f"{message.get('text', '')}\n\n⏭")
+        session.position += 1
+        self._send(chat, self._next(chat, session, load_plan(self.ws.plan)))
+
     # ------------------------------------------------------------------ buttons
 
     def _button(self, query: dict[str, Any]) -> None:
@@ -494,6 +664,9 @@ class Bot:
             log.info("ignored a button from chat %s (not in chat_ids)", chat)
             return
         action, _, token = str(query.get("data", "")).partition(":")
+        if action in ("go", "ar", "sk", "cx"):
+            self._flow_button(query, chat, action, token)
+            return
         pending = self.pending.pop(token, None)
         if pending is not None and pending.expires < self.clock():
             pending = None
@@ -516,10 +689,14 @@ class Bot:
 
     def _apply(self, pending: _Pending) -> str:
         if pending.action == "record":
-            assert pending.operation is not None
-            append_operation(pending.operation, self.ws.ledger, expected_digest=pending.digest)
-            log.info("recorded %s %s", pending.operation.kind, pending.operation.isin)
-            return t(self.lang, "recorded")
+            append_operations(pending.operations, self.ws.ledger, expected_digest=pending.digest)
+            log.info("recorded %d operations", len(pending.operations))
+            if pending.offer is not None:
+                (self.state.get("offers") or {}).pop(pending.offer, None)
+                self._save()
+            if len(pending.operations) == 1:
+                return t(self.lang, "recorded")
+            return t(self.lang, "flow_recorded", count=len(pending.operations))
         if pending.action == "undo":
             remove_last_operation(self.ws.ledger, expected_digest=pending.digest)
             log.info("removed the last operation")

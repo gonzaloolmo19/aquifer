@@ -79,6 +79,9 @@ ETFs. It may be published for others and as a portfolio piece.
       Mondays at 09:00 that writes only when something needs attention.
     - Spanish command aliases (`/compra`, `/venta`, `/traspaso`, ...) next to the English ones.
     - Nothing is written without a confirmation button; the same checks as the CLI apply.
+    - Guided recording: an "I've executed these" button asks for the real units and amount of
+      each advised order, then records them all after one confirmation. Arrivals of fund
+      transfers have their own button.
 
 ## The original Phase 1 specification
 

@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from aquifer.bookkeeping import Preview
+from aquifer.bot.flow import Step
 from aquifer.bot.i18n import money, number, pct, t, units
 from aquifer.contracts.config import Language
 from aquifer.contracts.ledger import Operation
@@ -19,6 +20,7 @@ from aquifer.sources import PriceUpdate
 from aquifer.tasks import Report
 
 __all__ = [
+    "render_batch",
     "render_history",
     "render_operation",
     "render_preview",
@@ -26,6 +28,7 @@ __all__ = [
     "render_recommendation",
     "render_report",
     "render_status",
+    "render_step",
 ]
 
 _MARK = {"ok": "🟢", "breached_high": "🔺", "breached_low": "🔻"}
@@ -201,3 +204,21 @@ def render_history(lang: Language, plan: Plan, operations: Sequence[Operation]) 
           amount=f" · {money(lang, op.amount)} €" if op.amount is not None else "")
         for op in operations
     )
+
+
+def render_step(lang: Language, plan: Plan, step: Step, n: int, total: int) -> str:
+    """The question of one step of the guided flow."""
+    return t(lang, f"step_{step.kind}", n=n, total=total, label=plan.label(step.target),
+             target=plan.label(step.target),
+             source=plan.label(step.source) if step.source else "",
+             amount=money(lang, step.amount),
+             units=units(lang, step.units) if step.units is not None else "?")
+
+
+def render_batch(lang: Language, plan: Plan, previews: Sequence[Preview]) -> str:
+    """The operations collected by the guided flow, with their warnings."""
+    rows = [t(lang, "summary_head")]
+    for pv in previews:
+        rows.append(render_operation(lang, plan, pv.operation))
+        rows.extend(f"   {t(lang, 'pv_warning', text=plan.named(w))}" for w in pv.warnings)
+    return "\n".join(rows)

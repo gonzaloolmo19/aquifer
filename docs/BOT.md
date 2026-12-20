@@ -126,6 +126,50 @@ world: 100 → 103,5 participaciones
 - If the log changed between the preview and the button (another command, the CLI, an
   editor), nothing is written.
 
+## Recording what you executed, step by step
+
+A message with orders carries a **✅ I've executed these** button. It appears on the
+scheduled recommendation, on `/recommend`, and on a check that advises a transfer. Press it
+once you have placed the orders. The bot then asks for the real figures, one order at a
+time:
+
+```
+Bot: 1/3 · world: ¿cuántas participaciones recibiste y cuánto pagaste en total?
+     Recomendado: 300,00 € (~5 participaciones).
+     Responde «participaciones euros», o solo las participaciones si pagaste 300,00 €.
+     [⏭ Omitir] [✖️ Cancelar]
+Tú:  4,9
+Bot: 2/3 · trend: …
+Tú:  0,99 99,50
+Bot: 3/3 · scv: …
+Tú:  1,25 100,3 17/12/2026
+Bot: Para registrar:
+     🛒 Compra de 4,9 participaciones de world por 300,00 € el 18/12/2026
+     🛒 Compra de 0,99 participaciones de trend por 99,50 € el 18/12/2026
+     🛒 Compra de 1,25 participaciones de scv por 100,30 € el 17/12/2026
+     [✅ Registrar todo] [✖️ Cancelar]
+```
+
+- **Each answer is only numbers:** `units EUR`, or just `units` when you paid exactly the
+  advised amount. A date may follow; without one, today.
+- **A wrong answer is refused at once**, with the reason, and the same question is asked
+  again: a typo, a future date, selling more than you hold.
+- **Skip** an order you did not place, or placed differently; record that one with
+  `/buy`. **Cancel** drops the whole recording.
+- **Nothing is written until "Record all"**, and then everything goes in one write: all
+  of it or none. The summary shows the usual warnings, such as a price far from the last
+  known one.
+- **The button stays valid for 14 days**, also across restarts of the bot. It works only
+  once: after the orders are recorded, it answers that it has expired.
+- **Unanswered for 30 minutes,** the recording is dropped; press the button again.
+
+**Transfers between funds take two steps.** In the flow, a transfer asks for the units
+redeemed from the source fund and records the *transfer out*. The money is then in transit.
+When the units reach the destination fund, days later, press **📥 A transfer arrived**. It
+appears in `/status` while money is in transit, and in the weekly check when a transfer has
+been waiting for more than 10 days. It asks for the units received and records the
+*transfer in*.
+
 **Prices held back.** A new price more than 15 % away from the stored one is held back
 ([`DATA.md`](DATA.md)). The message then carries a **Accept the new prices** button, the
 bot's equivalent of `aquifer fetch --accept-jumps`.
