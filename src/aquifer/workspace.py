@@ -39,6 +39,7 @@ __all__ = [
     "Workspace",
     "init_workspace",
     "plan_changed",
+    "plan_is_template",
     "resolve_home",
     "seal_plan",
 ]
@@ -222,3 +223,11 @@ def plan_changed(ws: Workspace) -> bool:
             pass
         return False
     return sealed != digest
+
+
+def plan_is_template(ws: Workspace) -> bool:
+    """Whether the plan is still the untouched template of :func:`init_workspace`."""
+    try:
+        return ws.plan.read_text(encoding="utf-8-sig") == PLAN_TEMPLATE
+    except OSError:
+        return False

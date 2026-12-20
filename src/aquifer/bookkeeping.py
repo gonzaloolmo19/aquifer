@@ -49,6 +49,11 @@ __all__ = [
 #: A price per unit further than this from the last known price triggers a warning.
 PRICE_CHECK: Final = 0.05
 
+#: For a transfer in, units further than this from what the money in transit buys at the
+#: last known price trigger a warning. Looser than ``PRICE_CHECK``: the price moves between
+#: the redemption and the arrival, days later (N9).
+TRANSFER_CHECK: Final = 0.10
+
 
 class OperationError(ValueError):
     """The operation cannot be recorded; the message says why."""
@@ -182,6 +187,24 @@ def preview(
                 f"{unit_price:,.4f} EUR per unit is {gap:+.1%} from the last known price "
                 f"{last.price:,.4f} ({last.date}): check the units and the amount"
             )
+    if op.kind == "transfer_in" and last is not None:
+        remaining = list(after.pending)
+        settled = []
+        for p in before.pending:          # the transfer this arrival settles
+            if p in remaining:
+                remaining.remove(p)
+            else:
+                settled.append(p)
+        if settled:
+            amount = settled[0].amount
+            expected = amount / last.price
+            gap = op.units / expected - 1.0
+            if abs(gap) > TRANSFER_CHECK:
+                warnings.append(
+                    f"{op.units:,.4f} units received for {amount:,.2f} EUR in transit: at the "
+                    f"last known price {last.price:,.4f} ({last.date}) that is about "
+                    f"{expected:,.4f} units ({gap:+.1%}); check the units"
+                )
     if any(same_operation(op, other) for other in operations):
         warnings.append("an identical operation is already in the log: is this a repeat?")
     if before.as_of is not None and op.date < before.as_of:

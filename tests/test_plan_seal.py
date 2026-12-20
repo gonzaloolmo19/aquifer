@@ -1,4 +1,4 @@
-"""A plan edited without `aquifer plan apply` is noticed, in the CLI, the reports and MCP."""
+"""The plan's life cycle: the template, applying a plan, and changes made outside aquifer."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from aquifer.bot.render import render_report
+from aquifer.service import ServiceError
 from aquifer.tasks import run_task
 from aquifer.workspace import Workspace, plan_changed, seal_plan
 
@@ -99,3 +100,24 @@ def test_the_agent_can_check_a_plan_over_the_template(tmp_path: Path) -> None:
     review = service(home).check_plan(PLAN)
     assert review.valid and review.proposal_file
     assert "plan apply plan.proposed.toml -y" in review.summary
+
+
+def test_with_the_template_reminders_stay_quiet_and_the_rest_explains(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """As right after a Hermes install: no operations, no plan yet."""
+    home = tmp_path / "fresh"
+    assert run(home, "init") == 0
+    capsys.readouterr()
+    for task in ("check", "recommend"):
+        assert run(home, "notify", task, "--stdout", "--no-fetch", "--always") == 0
+    assert run(home, "history") == 0
+    assert capsys.readouterr().out == "No operations recorded.\n"
+    with pytest.raises(ServiceError, match="still the empty template"):
+        service(home).status()
+
+
+def test_holdings_names_assets_by_alias(ws: Workspace, capsys: pytest.CaptureFixture[str]) -> None:
+    capsys.readouterr()
+    assert run(ws.home, "holdings") == 0
+    out = capsys.readouterr().out
+    assert "world" in out and "ZZ0000000016" not in out

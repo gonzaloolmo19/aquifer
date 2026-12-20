@@ -108,6 +108,10 @@ class Holdings:
         """EUR in transit toward ``isin``."""
         return math.fsum(p.amount for p in self.pending if p.target == isin)
 
+    def incoming_cost(self, isin: str) -> float:
+        """Acquisition cost of the lots in transit toward ``isin`` (it moves with them)."""
+        return math.fsum(lot.cost for p in self.pending if p.target == isin for lot in p.lots)
+
     def realized_gain(self, year: int) -> float:
         """Net realised gain of a calendar year (losses included)."""
         return math.fsum(d.gain for d in self.disposals if d.date.year == year)

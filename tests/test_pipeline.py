@@ -25,7 +25,7 @@ from aquifer.io import (
     load_recommendation,
     save_recommendation,
 )
-from aquifer.valuation import ValuationError, check_operations, latest_prices, value
+from aquifer.valuation import Valuation, ValuationError, check_operations, latest_prices, value
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 A, B, C, ETF = "ZZ0000000016", "ZZ0000000024", "ZZ0000000032", "ZZ0000000040"
@@ -88,6 +88,22 @@ def test_money_in_transit_counts_in_the_destination() -> None:
     assert val.asset(B).in_transit == 550 and val.asset(B).value == 3550
     assert val.total == 10500
     assert any("in transit" in w for w in val.warnings)
+
+
+def test_the_gain_does_not_dip_while_money_is_in_transit() -> None:
+    """5 units of A bought at 100 leave at 110: their 50 EUR of gain stays in the total."""
+    before = value(make_plan(), replay(OPS), PRICES, DAY)
+    ops = OPS + [op("2026-12-16", "transfer_out", A, 5, 550, B)]
+    during = value(make_plan(), replay(ops), PRICES, DAY)
+    arrived = value(make_plan(), replay(ops + [op("2026-12-17", "transfer_in", B, 55, None, A)]),
+                    PRICES, DAY)
+
+    def gain(val: Valuation) -> float:
+        return sum(a.unrealized_gain for a in val.assets)
+
+    assert gain(before) == pytest.approx(gain(during)) == pytest.approx(gain(arrived))
+    assert during.asset(B).cost_basis == pytest.approx(3000 + 500)
+    assert during.asset(B).unrealized_gain == pytest.approx(50)
 
 
 def test_old_pending_transfer_and_stale_price_warn() -> None:

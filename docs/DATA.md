@@ -120,7 +120,11 @@ How the log is read (`aquifer.holdings`):
   received are split among those lots in proportion.
 - **In transit.** A `transfer_out` with no `transfer_in` yet is money in transit. It counts
   toward the destination at the redemption amount, so the engine does not ask for the same
-  transfer twice. A warning reminds you after 10 days.
+  transfer twice. Its acquisition cost counts there too, so the unrealised gain does not
+  dip while the money travels. A warning reminds you after 10 days.
+- **Arrival.** The preview of a `transfer_in` compares the units received with what the
+  money in transit buys at the destination's last price. More than 10 % off raises a
+  warning, since a wrong figure would silently change the portfolio's value.
 - **Order.** Rows are replayed by date. Rows with the same date keep their order in the file.
 - **Errors.** Selling more than is held, or a `transfer_in` with no earlier matching
   `transfer_out`, is reported with its line number.

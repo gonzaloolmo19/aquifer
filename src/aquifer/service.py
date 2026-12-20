@@ -71,7 +71,7 @@ from aquifer.io import (
 )
 from aquifer.sources import Getter, update_prices, with_jumps_accepted
 from aquifer.tasks import run_task
-from aquifer.workspace import ENV_ROOT, Workspace, plan_changed
+from aquifer.workspace import ENV_ROOT, Workspace, plan_changed, plan_is_template
 
 __all__ = [
     "PENDING_FILE",
@@ -333,6 +333,9 @@ class Service:
     def _plan(self) -> Plan:
         if not self.ws.plan.exists():
             raise ServiceError(f"no plan at {self.ws.plan}; create it with `aquifer init`")
+        if plan_is_template(self.ws):
+            raise ServiceError("plan.toml is still the empty template. Help the investor write "
+                               "it: read guide('plan'), then check_plan.")
         return load_plan(self.ws.plan)
 
     def _operations(self) -> tuple[Operation, ...]:

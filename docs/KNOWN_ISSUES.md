@@ -647,7 +647,7 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
   keeps only the previous version, so a backup of the data folder is advisable.
 
 
-### N23 — `setup-hermes` has not run against a real Hermes · Low · Open
+### N23 — `setup-hermes` has not been checked against a real Hermes · Low · Open
 - **Problem:** `aquifer setup-hermes`, run by `install.sh` and `scripts/hermes-install.sh`, uses
   `hermes cron list`, `hermes cron create ... --no-agent --script`, and
   `hermes mcp test`, with flags taken from the Hermes documentation. Hermes 1.0
@@ -655,7 +655,10 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
   use a fake `hermes`.
 - **Effect:** at worst a cron job is not created. The step then prints the command to run
   by hand, and the MCP declaration in `config.yaml` (plain text) still works.
-- **To close:** run `install.sh` once on the real NAS and adjust.
+- **Partly checked (2026-12-20):** `scripts/hermes-install.sh` ran on the investor's
+  Hermes in Docker. Hermes then reported the `aquifer-week` and `aquifer-month` jobs as
+  scheduled. The installation output itself has not been reviewed yet.
+- **To close:** review that output and adjust.
 
 ### N24 — A proposal could not replace the template plan · Medium · Fixed
 - **Problem:** `plan check`, `plan apply` and the MCP `check_plan` loaded the current plan
@@ -665,6 +668,39 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
 - **Fix:** `planning.current_plan` treats a plan that does not load as no plan, so there is
   nothing to compare with.
 
+
+### N25 — The unrealised gain dipped while a transfer was in transit · Low · Fixed
+- **Problem:** money in transit counted in the destination's value at its redemption
+  amount, but the cost of its lots did not count in that fund's cost basis. Its latent gain
+  therefore vanished from `status` until the `transfer_in`. In the example portfolio,
+  +6,947.12 EUR during the transfer became +7,247.12 EUR after it, a 300 EUR difference.
+  Taxes and FIFO were not affected.
+- **Fix:** `AssetValuation.cost_basis` adds `Holdings.incoming_cost`, the cost of the lots
+  in transit. Test: `test_the_gain_does_not_dip_while_money_is_in_transit`.
+- Found by Hermes, reviewing the example portfolio (2026-12-20).
+
+### N26 — A `transfer_in` with wrong units went unnoticed · Medium · Fixed
+- **Problem:** the preview checks the price per unit of buys and sells against the last
+  known price. A `transfer_in` has no amount, so it was never checked. Typing 5 units for a
+  1,300 EUR transfer at 121 EUR per unit, about 10.74 units, recorded without a warning. The
+  portfolio's value then fell by 695 EUR.
+- **Fix:** the preview compares the units received with the amount in transit at the
+  destination's last price. More than 10 % off (`TRANSFER_CHECK`) raises a warning; it
+  does not block, like the other checks. The bot and MCP show preview warnings, so they are
+  covered. Test: `test_a_transfer_in_is_checked_against_the_money_in_transit`.
+- Found by Hermes (2026-12-20).
+
+### N27 — An untouched template plan broke reminders and some commands · Low · Fixed
+- **Problem:** right after an install, the plan is the template, which does not load.
+  - `aquifer notify` failed, so the Hermes reminder jobs would have sent an error every
+    week.
+  - `history` failed, since it loaded the plan only for labels.
+  - The MCP tools gave a bare "assets: Field required".
+  Separately, `holdings` showed ISINs only and did not take `--plan`.
+- **Fix:** with the template, `notify` sends nothing. `history` and `holdings` use aliases
+  when a plan loads and ISINs otherwise. The MCP tools say the plan is still the template
+  and point the agent to `guide("plan")` and `check_plan`.
+- Found by Hermes (2026-12-20).
 ### N19 — A guided recording in progress is lost on restart · Low · By design
 The bot keeps the offers of orders in `bot_state.json`, so the *I've executed these* button
 survives a restart. The conversation itself, meaning the step reached and the answers given,

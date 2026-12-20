@@ -332,6 +332,21 @@ def test_preview_warns_about_repeats_and_old_dates() -> None:
         make_operation(plan, "transfer_out", "world", 1, 60, day)
 
 
+@pytest.mark.parametrize(("units", "warned"), [(5.0, True), (10.0, False), (10.6, False)])
+def test_a_transfer_in_is_checked_against_the_money_in_transit(units: float,
+                                                                warned: bool) -> None:
+    """1,000 EUR left world for trend, priced at 100: about 10 units should arrive."""
+    plan = Plan.model_validate(tomllib.loads(PLAN))
+    day = dt.date(2026, 12, 18)
+    log = [make_operation(plan, "buy", "world", 20, 1200, dt.date(2025, 1, 2)),
+           make_operation(plan, "transfer_out", "world", 10, 1000, dt.date(2026, 12, 14),
+                          counterparty="trend")]
+    prices = [PriceQuote(isin=TREND, date=dt.date(2026, 12, 16), price=100.0)]
+    arrival = make_operation(plan, "transfer_in", "trend", units, None, day, counterparty="world")
+    warnings = preview(plan, log, prices, arrival, day).warnings
+    assert any("about 10.0000 units" in w for w in warnings) is warned
+
+
 def test_appending_follows_a_hand_written_header(tmp_path: Path) -> None:
     log = tmp_path / "ledger.csv"
     log.write_text(f"# mine\nisin,amount,date,kind,units\n{WORLD},600,2025-01-10,buy,10\n")

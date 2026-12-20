@@ -77,7 +77,14 @@ from aquifer.sources import DEFAULT_MAX_JUMP, Getter, PriceUpdate, http_get, upd
 from aquifer.planning import check_plan, current_plan
 from aquifer.service import Service
 from aquifer.tasks import run_task
-from aquifer.workspace import Workspace, init_workspace, plan_changed, resolve_home, seal_plan
+from aquifer.workspace import (
+    Workspace,
+    init_workspace,
+    plan_changed,
+    plan_is_template,
+    resolve_home,
+    seal_plan,
+)
 
 __all__ = ["format_sale", "format_update", "main"]
 
@@ -213,7 +220,7 @@ def _parser() -> argparse.ArgumentParser:
     psub.add_parser("accept", parents=[_files(ledger=False, prices=False)],
                     help="take plan.toml as it is now, after editing it by hand")
 
-    hold = sub.add_parser("holdings", parents=[_files(plan=False, prices=False)],
+    hold = sub.add_parser("holdings", parents=[_files(prices=False)],
                           help="lots, cost basis and transfers in transit")
     hold.add_argument("--as-of", type=_date, default=None, help="date (default: everything)")
 
@@ -386,6 +393,8 @@ def _notify(args: argparse.Namespace, get: Getter | None = None) -> int:
     config = load_config(ws.config)
     _require(ws.plan, "plan")
     _require(ws.ledger, "operations log")
+    if plan_is_template(ws):
+        return 0                  # nothing to remind of until the investor writes the plan
     if not args.stdout:
         api = Telegram(_token(config), post=telegram_post)
         chats = _chats(config)
@@ -605,7 +614,7 @@ def _undo(args: argparse.Namespace, ask: Ask) -> int:
 def _history(args: argparse.Namespace) -> int:
     ws = _workspace(args)
     ledger = load_ledger(_require(ws.ledger, "operations log"))
-    plan = load_plan(ws.plan) if ws.plan.exists() else None
+    plan = current_plan(ws.plan)
     ops = ledger.operations[-args.n:] if args.n > 0 else ()
     if not ops:
         print("No operations recorded.")
@@ -698,16 +707,23 @@ def _holdings(args: argparse.Namespace) -> int:
         holdings = replay(ledger.operations, args.as_of)
     except LedgerError as err:
         raise ledger.locate(err) from None
-    print(f"{'ISIN':<14}{'Acquired':<12}{'Units':>16}{'Cost':>14}")
+    plan = current_plan(ws.plan)
+
+    def name(isin: str) -> str:
+        return plan.label(isin) if plan else isin
+
+    print(f"{'Asset':<16}{'Acquired':<12}{'Units':>16}{'Cost':>14}")
     for lot in holdings.lots:
-        print(f"{lot.isin:<14}{lot.acquired.isoformat():<12}{lot.units:>16,.6f}{lot.cost:>14,.2f}")
+        print(f"{name(lot.isin)[:15]:<16}{lot.acquired.isoformat():<12}{lot.units:>16,.6f}"
+              f"{lot.cost:>14,.2f}")
     for isin in holdings.isins:
         print(
-            f"{isin:<14}{'total':<12}{holdings.units(isin):>16,.6f}"
+            f"{name(isin)[:15]:<16}{'total':<12}{holdings.units(isin):>16,.6f}"
             f"{holdings.cost_basis(isin):>14,.2f}"
         )
     for p in holdings.pending:
-        print(f"In transit since {p.date}: {p.amount:,.2f} EUR, {p.source} -> {p.target}")
+        print(f"In transit since {p.date}: {p.amount:,.2f} EUR, {name(p.source)} -> "
+              f"{name(p.target)}")
     years = sorted({d.date.year for d in holdings.disposals})
     for year in years:
         print(f"Realised gain {year}: {holdings.realized_gain(year):,.2f} EUR")

@@ -11,7 +11,8 @@ This is where data problems are caught before any calculation:
 
 Money in transit is counted in its **destination** fund at the redemption
 amount. Otherwise the engine would see that fund as underweight and ask for the
-same transfer again. Pure functions, no I/O.
+same transfer again. Its acquisition cost travels with it, so the unrealised
+gain does not dip while a transfer is pending. Pure functions, no I/O.
 """
 
 from __future__ import annotations
@@ -59,7 +60,8 @@ class AssetValuation:
         price: Quote used (``None`` when nothing is held and none was found).
         market_value: ``units × price``.
         in_transit: EUR redeemed elsewhere and on its way to this fund.
-        cost_basis: Acquisition cost of the units held.
+        cost_basis: Acquisition cost of the units held, plus that of the money in
+            transit toward this fund.
     """
 
     spec: AssetSpec
@@ -76,8 +78,8 @@ class AssetValuation:
 
     @property
     def unrealized_gain(self) -> float:
-        """Gain that selling every unit held would realise at this price."""
-        return self.market_value - self.cost_basis
+        """Latent gain of the units held and of the money in transit toward this fund."""
+        return self.value - self.cost_basis
 
 
 @dataclass(frozen=True, slots=True)
@@ -196,7 +198,7 @@ def value(
                 quote,
                 market,
                 holdings.incoming(spec.isin),
-                holdings.cost_basis(spec.isin),
+                holdings.cost_basis(spec.isin) + holdings.incoming_cost(spec.isin),
             )
         )
     if problems:
