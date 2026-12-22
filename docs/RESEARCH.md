@@ -64,6 +64,20 @@ per month, more than a monthly return to target (2.10).
 clustering, and the asset parameters are assumed round numbers. The loss is a certainty
 equivalent that depends on λ, not money in an account. The fixed cost itself is not in the loss.
 
+### Between contributions
+
+[`research/weekly_check.py`](../research/weekly_check.py) (2026-12-22) asks whether the weekly
+check should wait when the next contribution could fix the drift for free. In weekly steps, over
+12 combinations of contribution, costs and aversion, with 150 common paths of 8 years:
+
+| Rule | Loss against today's rule, bp per year |
+|---|---|
+| Transfer only together with a contribution | −0.011 to +0.029 |
+| Skip a transfer that the next contribution would make unnecessary | −0.005 to +0.002 |
+
+On 100,000 EUR, 0.01 bp is 0.10 EUR a year. Neither rule is worth having. What does reduce the
+number of transfers is `fixed_cost`: with 2 EUR, from 0.8–4.1 a year to 0.03–0.25.
+
 ## Decisions this supports
 
 | Question | Answer | Issue |
