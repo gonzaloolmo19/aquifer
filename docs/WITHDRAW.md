@@ -113,8 +113,8 @@ Against a brute-force grid on 300 random portfolios of three assets, the search 
 - **Cash free of tax.** It sells enough to have the amount left after the tax return. A fund
   keeps 19 % of the gain back when it pays; the rest is money to set aside. An ETF withholds
   nothing.
-- **January.** Two tax years use the 19 % bracket twice. It says when leaving a part for
-  January saves 25 EUR or more.
+- **January.** Two tax years use the 19 % bracket twice. In November and December it says
+  when leaving a part for January saves 25 EUR or more.
 - **Losses** offset gains, unless the asset was bought within the repurchase window. If the plan
   sells at a loss and refills the asset with a transfer, it warns.
 - **This month's contribution**, if not invested yet, is the cheapest cash of all.

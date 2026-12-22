@@ -128,6 +128,21 @@ def test_waiting_for_january_uses_the_low_bracket_twice() -> None:
     # 2 % less on everything above 6,000 EUR, up to 6,000 EUR
     assert w.next_year_saving == pytest.approx(0.02 * min(w.best.gain - 6_000, 6_000), abs=2)
     assert withdraw(plan, ops, at(100, WORLD), 2_000, TODAY).next_year_saving == 0.0
+    march = [PriceQuote(isin=WORLD, date=dt.date(2026, 3, 18), price=100)]
+    assert withdraw(plan, ops, march, 20_000, march[0].date).next_year_saving == 0.0
+
+
+def test_money_in_transit_is_not_moved_on_without_a_warning() -> None:
+    plan = plan_of((WORLD, "fund", 0.4), (FUND_B, "fund", 0.3), (FUND_C, "fund", 0.3), fixed=2.0)
+    ops = [buy(WORLD, "2016-01-02", 400, 9_000), buy(FUND_C, "2016-01-02", 100, 9_900),
+           Operation(date=dt.date(2026, 12, 17), kind="transfer_out", isin=WORLD, units=300,
+                     amount=30_000, counterparty=FUND_B)]
+    w = withdraw(plan, ops, at(100, WORLD, FUND_B, FUND_C), 9_000, TODAY)
+    leaving = sum(t.amount for t in w.best.after if t.source == FUND_B)
+    told = [n for n in w.warnings if getattr(n, "code", None) == "not_settled"]
+    assert leaving > 0.0 and len(told) == 1
+    assert told[0].fields["amount"] == pytest.approx(leaving)  # type: ignore[union-attr]
+    assert told[0].fields["settled"] == 0.0  # type: ignore[union-attr]
 
 
 def test_what_cannot_be_raised_is_refused() -> None:

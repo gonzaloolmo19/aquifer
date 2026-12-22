@@ -837,6 +837,28 @@ says whether an incoming transfer counts as a repurchase (art. 33.5 LIRPF). The 
 it does not, and a warning says so. **To close it:** a DGT ruling, or a plan that refills another
 fund first.
 
+### N40 — `withdraw` advised steps that could not be carried out as told · Medium · **Fixed**
+Found on 2026-12-22 with 1,200 random portfolios, just after adding the command:
+- the transfers after the sale could move money still in transit (N36), with no warning;
+- it suggested leaving part of the sale for January in any month, even in March; now only in
+  November and December;
+- the option that transfers first did not repeat the warning about losses;
+- it listed transfers of a few cents; now none under 1 EUR.
+
+### N41 — The error about a plan with a single fund suggests a setting that does not help · Low · Open
+- **Problem:** with one fund that no other fund can exchange with, plus ETFs, and `fixed_cost` at
+  its default of 0, `status`, `recommend`, `withdraw` and `plan check` stop with
+  `CollapsedBandError` (M11). The message proposes `RebalanceConfig.transfer_cost`, an internal
+  name that changes nothing here, because that fund has no transfers. Only `fixed_cost` or the
+  asset's own `cost` solve it.
+- **To close:** name the settings as `plan.toml` does and suggest `fixed_cost`; translate it, like
+  the other notices.
+
+### N42 — An untouched template plan gives a technical error · Low · Open
+After `aquifer init`, `status`, `recommend` and `withdraw` say "plan.toml: assets: Field required".
+They should say that the plan is still the template and how to fill it in, as the reminders
+already know.
+
 ### N18 — Appending to a hand-written log broke its columns · Medium · **Fixed**
 - **Where:** `aquifer.io.append_operation`.
 - **Problem:** The reader accepts a header with only some columns, in any order. The writer,

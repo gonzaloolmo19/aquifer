@@ -80,6 +80,12 @@ RATES: Final = (0.0, 0.05, 0.10, 0.15, 0.19, 0.20, 0.21, 0.22, 0.23, 0.25, 0.27,
 #: Leaving part of the sale for January is mentioned only above this saving (EUR).
 NEXT_YEAR_MIN: Final = 25.0
 
+#: And only from this month on: whoever needs the cash does not wait half a year for it.
+NEXT_YEAR_FROM: Final = 11
+
+#: Transfers after the sale below this amount (EUR) are not worth an order.
+SMALLEST_TRANSFER: Final = 1.0
+
 
 @dataclass(frozen=True, slots=True)
 class Assumptions:
@@ -212,7 +218,7 @@ class _Problem:
         """Change the sale of ``j`` until ``x`` raises exactly ``net``; false if it cannot."""
         for _ in range(60):
             missing = self.net - self.raised(x)
-            if abs(missing) <= 1e-7 * max(self.net, 1.0):
+            if abs(missing) <= min(1e-7 * max(self.net, 1.0), 0.002):
                 return True
             wanted = x[j] + missing * (1.0 if missing < 0.0 else 1.05)
             new = min(max(wanted, 0.0), self.stocks[j].sellable)
@@ -407,7 +413,7 @@ def _describe(
     if rebalance and total > 1.0:
         report = plan.to_portfolio(left).rebalance(0.0, plan.policy.to_config())
         after = tuple(_transfer(plan, o.source, o.target, o.amount)
-                      for o in report.transfers if o.source is not None and o.amount >= 0.01)
+                      for o in report.transfers if o.source is not None and o.amount >= SMALLEST_TRANSFER)
         left = {line.id: line.final_value for line in report.lines}
     gap = max((abs(left[a.isin] / total - a.target_weight) for a in plan.assets), default=0.0
               ) if total > 1.0 else 0.0
@@ -444,9 +450,9 @@ def _patient(
     return winner if winner is not None and best.cost - winner.cost >= PATIENT_MIN else None
 
 
-def _next_year(gain: float, prior: float) -> tuple[float, float]:
+def _next_year(gain: float, prior: float, as_of: dt.date) -> tuple[float, float]:
     """``(tax saved, share of the gain)`` of leaving part of the sale for January."""
-    if gain <= 0.0:
+    if gain <= 0.0 or as_of.month < NEXT_YEAR_FROM:
         return 0.0, 0.0
     now = incremental_tax(gain, prior)
     options = [(now - incremental_tax(gain * (1.0 - k / 100.0), prior)
@@ -468,6 +474,34 @@ def _problem(plan: Plan, holdings: Holdings, valuation: Valuation, amount: float
     yearly = 12.0 * plan.contribution.amount if plan.contribution is not None else 0.0
     return _Problem(tuple(stocks), groups, amount, holdings.realized_gain(valuation.as_of.year),
                     plan.policy.tracking_aversion, plan.policy.fixed_cost, yearly, later)
+
+
+def _warnings(p: _Problem, ways: Sequence[WithdrawalPlan]) -> list[Notice]:
+    """What to know before carrying out any of ``ways``, each thing once."""
+    out: list[Notice] = []
+    held = {s.spec.isin: s for s in p.stocks}
+    for way in ways:
+        if any(s.gain < -0.005 for s in way.sales):
+            out.append(notice("loss_rule"))
+        refilled = {t.target for t in way.after}
+        out.extend(notice("loss_refill", isin=s.isin) for s in way.sales
+                   if s.gain < -0.005 and s.isin in refilled)
+        # The money in transit counts in its destination, but it cannot be moved on yet.
+        there = {isin: s.sellable for isin, s in held.items() if s.in_transit > 0.0}
+        for t in way.before:
+            if t.source in there:
+                there[t.source] -= t.amount
+            if t.target in there:
+                there[t.target] += t.amount
+        for s in way.sales:
+            if s.isin in there:
+                there[s.isin] -= s.amount
+        for isin, settled in there.items():
+            leaving = math.fsum(t.amount for t in way.after if t.source == isin)
+            if leaving > max(settled, 0.0) + 0.02:
+                out.append(notice("not_settled", amount=leaving, source=isin,
+                                  settled=max(settled, 0.0)))
+    return list(dict.fromkeys(out))
 
 
 def withdraw(
@@ -504,15 +538,11 @@ def withdraw(
     calm = replace(p, later=replace(later, spread=0.0))
     simple: dict[Strategy, list[float]] = {
         "lowest_gain": _solve(calm), "to_target": _to_target(p), "proportional": _proportional(p)}
-    saving, share = _next_year(best.gain, p.prior)
-    warnings: list[Notice | str] = list(valuation.warnings)
-    if any(s.gain < -0.005 for s in best.sales):
-        warnings.append(notice("loss_rule"))
-    refilled = {t.target for t in best.after}
-    warnings.extend(notice("loss_refill", isin=s.isin) for s in best.sales
-                    if s.gain < -0.005 and s.isin in refilled)
+    saving, share = _next_year(best.gain, p.prior, as_of)
+    patient = _patient(plan, p, best, quoted, as_of)
+    ways = [best] if patient is None else [best, patient]
     return Withdrawal(
         as_of=as_of, amount=amount, years=later.years, total_value=valuation.total, best=best,
-        patient=_patient(plan, p, best, quoted, as_of),
+        patient=patient,
         alternatives={k: _describe(plan, p, x, quoted) for k, x in simple.items()},
-        next_year_saving=saving, next_year_share=share, warnings=tuple(warnings))
+        next_year_saving=saving, next_year_share=share, warnings=(*valuation.warnings, *_warnings(p, ways)))
