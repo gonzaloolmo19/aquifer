@@ -1,8 +1,9 @@
-"""Draw the README's chart and the GitHub social preview. Standard library only.
+"""Draw the README's chart and the GitHub social preview. Needs rsvg-convert (librsvg).
 
     python scripts/draw_media.py
 
-Writes docs/media/policies.svg and docs/media/social-preview.svg. GitHub wants the preview
+Writes docs/media/policies.svg, with its letters turned into shapes: as text, a reader's wider
+font would overflow the image. And docs/media/social-preview.svg. GitHub wants the preview
 as a PNG, which any browser can make:
 
     chromium --headless --screenshot=docs/media/social-preview.png \
@@ -11,6 +12,7 @@ as a PNG, which any browser can make:
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import Final
 
@@ -40,7 +42,7 @@ def bar(x: float, y: float, width: float, height: float, fill: str) -> str:
 
 def policies() -> str:
     left, top, row, scale = 372, 104, 38, 190.0
-    height = top + row * len(POLICIES) + 34
+    height = top + row * len(POLICIES) + 10
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="840" height="{height}" '
         f'viewBox="0 0 840 {height}" {FONT} role="img" aria-labelledby="t">',
@@ -103,5 +105,6 @@ def social() -> str:
 
 if __name__ == "__main__":
     MEDIA.mkdir(parents=True, exist_ok=True)
-    (MEDIA / "policies.svg").write_text(policies(), encoding="utf-8")
+    subprocess.run(["rsvg-convert", "-f", "svg", "-o", str(MEDIA / "policies.svg")],
+                   input=policies().encode(), check=True)
     (MEDIA / "social-preview.svg").write_text(social(), encoding="utf-8")
