@@ -555,7 +555,7 @@ def test_a_broken_plan_is_reported_once_per_slot(home: Path) -> None:
     bot.tick()
     bot.tick()
     assert len(fake.sent()) == 1 and fake.sent()[0]["text"].startswith("❌")
-    assert "assets" in fake.sent()[0]["text"]
+    assert "aún no tiene activos" in fake.sent()[0]["text"]
 
 
 def test_run_sets_the_menu_and_backs_off_when_offline(home: Path) -> None:

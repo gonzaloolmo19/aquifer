@@ -393,6 +393,11 @@ NOTICES_ES: Final[dict[str, str]] = {
     "cannot_raise": "no se pueden obtener {amount:,.2f} € después de impuestos: vendiendo todo lo "
                     "que se puede vender quedan {most:,.2f}",
     "sell_too_many": "vender {units:,.6g} participaciones, pero solo hay {held:,.6g}",
+    "no_assets": "{file} aún no tiene activos: añade tus fondos y ETF, como en "
+                 "examples/plan.toml",
+    "no_trading_cost": "en el plan, operar con {assets} no cuesta nada, así que cualquier "
+                       "desviación, por pequeña que sea, pediría una operación. Añade un "
+                       "pequeño coste fijo a plan.toml: fixed_cost = 2.0 en [policy]",
     "transfer_defers": "un traspaso a otro fondo aplaza este impuesto",
     "sale_price_old": "el precio es del {date}, de hace {days} días",
 }

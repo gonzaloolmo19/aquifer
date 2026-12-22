@@ -40,6 +40,7 @@ from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import Recommendation
 from aquifer.holdings import LedgerError
+from aquifer.notices import notice
 
 __all__ = [
     "LEDGER_COLUMNS",
@@ -122,6 +123,8 @@ def parse_plan(text: str, name: str = "plan") -> Plan:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as err:
         raise InputError([f"{name}: not valid TOML: {err}"]) from None
+    if not data.get("assets"):  # the template of ``aquifer init``, above all
+        raise InputError([notice("no_assets", file=name)])
     try:
         return Plan.model_validate(data)
     except ValidationError as err:

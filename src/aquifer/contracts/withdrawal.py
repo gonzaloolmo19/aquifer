@@ -89,7 +89,8 @@ class Withdrawal(Contract):
         best: The best way without waiting.
         patient: A better way that needs a transfer to settle first, if there is one worth it.
         alternatives: What simple rules would do, for comparison.
-        next_year_saving: Tax saved by leaving part of the sale for January (0 if none).
+        next_year_saving: Tax saved by leaving part of the sale for January (0 if none, or if it
+            is not November yet).
         next_year_share: The part to leave, in [0, 1].
         warnings: Things to know before selling.
     """

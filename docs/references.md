@@ -104,9 +104,10 @@ checked against the original.
   Impulse control. *Searched* — https://www.iaorifors.com/paper/42317
 - **Altarovici, A., Reppen, M. & Soner, H. M. (2017).** Optimal consumption and investment with
   fixed and proportional transaction costs. *SIAM Journal on Control and Optimization* 55(3),
-  1673–1710. Combined costs → trade to a point between boundary and target. The results are
-  numerical, with no closed form. *Searched (abstract + description in the 2017 primer); the
-  PDF is available but not read* — https://arxiv.org/abs/1610.03958
+  1673–1710. Combined costs → trade to a point between boundary and target. The corrector
+  equations (5.7)–(5.8) are an ergodic impulse control problem, explicit only with one asset or
+  without proportional costs; with two correlated assets it is solved on a grid. Basis of
+  `research/optimal_policy.py`. *Read (Sections 1, 2 and 5)* — https://arxiv.org/abs/1610.03958
 - **Altarovici, A., Muhle-Karbe, J. & Soner, H. M. (2015).** Asymptotics for fixed transaction
   costs. *Finance and Stochastics* 19, 363–414. Eq. (2.5): fixed-cost band
   `((12/γ)π²(1−π)² F/W)^{1/4}`; Theorem 2.4: the investor jumps to the Merton target. This is
@@ -134,17 +135,31 @@ checked against the original.
   Dynamics and Control* 15, 675–685. Super-contact conditions; fixed costs. *Searched, not
   read* — https://nber.org/papers/t0077
 - **Holden, H. & Holden, L. (2013).** Optimal rebalancing of portfolios with transaction costs.
-  *Stochastics* 85(3), 371–394. Proportional costs → rebalance to the boundary; flat costs → to
-  an internal state, never a full rebalance. *Searched* —
-  https://publ.nr.no/publications.nr.no/1503320049/rebalance-HLHolde-2013.pdf
+  *Stochastics* 85(3), 371–394. Theorem 2.2: proportional costs → rebalance to the boundary;
+  proportional and flat costs → to an internal state, never a full rebalance (Section 3: that
+  needs the proportional part). Known future inflows widen the no-trade region. *Read (Sections
+  1–4 of the 2011 manuscript)* —
+  http://publ.nr.no/publications.nr.no/1503320049/rebalance-HLHolde-2013.pdf
 - **Dybvig, P. H. (2005).** Mean-variance portfolio rebalancing with transaction costs. Working
-  paper, Washington University in St. Louis. *Searched* —
+  paper, Washington University in St. Louis. One overall fixed cost → trade to the ideal
+  portfolio; a fixed cost per security → to different interior points. *Read (Introduction and
+  part of Section I)* —
   https://dybfin.olin.wustl.edu/teaching/topicsquantfin19-3/papers/tcost1per3.pdf
 - **Dybvig, P. H. & Pezzo, L. (2019).** Mean-variance portfolio rebalancing with transaction
   costs. Working paper, March 2019. Single-period problem with any covariance, solved as a
   quadratic program; the no-trade region is a parallelogram. Proportional costs → trade to the
   boundary; fixed costs → to the interior. Basis of the covariance-aware policy in
   `research/`. *Read (Sections 1–3.2)* — https://phildybvig.com/research/papers/tcost190313.pdf
+- **DeMiguel, V., Mei, X. & Nogales, F. J. (2013).** Multiperiod portfolio optimization with
+  general transaction costs. Working paper. Theorem 1: with proportional costs the no-trade region
+  is a parallelogram given by the covariance matrix; Corollary 1: it shrinks with the horizon and
+  with risk aversion. *Read (Sections 1–3)* —
+  https://optimization-online.org/wp-content/uploads/2013/07/3962.pdf
+- **Lynch, A. W. & Tan, S. (2010).** Multiple risky assets, transaction costs, and return
+  predictability: allocation rules and implications for U.S. investors. *Journal of Financial and
+  Quantitative Analysis* 45(4). Two assets solved numerically: a rectangle without correlation, a
+  parallelogram with it. *Read (Introduction and Conclusions of the 2009 version)* —
+  https://pages.stern.nyu.edu/~alynch/pdfs/LT10_jfqa.pdf
 - **Dai, J. G. & Yao, D. (2011).** Optimal control of Brownian inventory models with convex
   holding cost: average cost case. arXiv 1110.2831. Theorems 5.2 and 5.3: existence, uniqueness
   and optimality of the control band with fixed and proportional costs. Basis of `impulse_band`.
@@ -179,8 +194,8 @@ checked against the original.
 - **Vanguard (n.d.).** Why, how and when multi-asset investors should rebalance. *Searched* —
   https://www.nl.vanguard/professional/insights/portfolio-construction/why-how-and-when-multi-asset-investors-should-rebalance
 - **Arjmandi, N. (2023).** Optimal portfolio rebalancing with sweep under transaction cost.
-  MPRA Paper 117162. Allocating cash distributions is part of the optimal control.
-  *Searched* — https://mpra.ub.uni-muenchen.de/117162
+  MPRA Paper 117162. Allocating cash distributions is part of the optimal control: inside the
+  no-trade region all the cash goes to one asset. *Read (Introduction and Section 2)* — https://mpra.ub.uni-muenchen.de/117162
 
 - **Mao, A.** Optimal lazy portfolio rebalancing calculator. Contribution-only allocation that
   levels gaps relative to each target; no costs, taxes or bands. *Read (web page)* —

@@ -87,6 +87,8 @@ in place.
 - **Quantified in money (2026-12-17, `docs/RESEARCH.md`):** with three equity funds correlated
   0.70 to 0.85 and a bond fund, a covariance-aware QP (Dybvig & Pezzo 2019) with its horizon
   tuned in hindsight gains at most 0.05 bp per year. Not worth the estimated inputs for now.
+- **Bounded (2026-12-22, `research/optimal_policy.py`):** the exact optimal policy, which uses the
+  true covariances and any shape of band, gains at most 0.02 bp per year over the engine.
 
 ### R6 — Default κ = 0.7 is not justified by the stated cost model · Medium · **Fixed**
 - **Problem:** The objective being minimised, volume in transit, is a **proportional** cost.
@@ -104,7 +106,7 @@ in place.
   They are not a constant fraction κ of the proportional-cost band, and they need not be
   symmetric around w*.
 
-### R8 — Literature claims verified only from abstracts or secondary sources · Medium · Open (partly fixed)
+### R8 — Literature claims verified only from abstracts or secondary sources · Low · Open (what is freely available is read)
 - **Problem:** No paper's full text has been read. Claims attributed to Liu (2004), Øksendal &
   Sulem (2002), Holden & Holden (2013), Dybvig (2005) and Arjmandi (2023) rest on abstracts,
   search snippets or citations in other works. Several entries in `references.md` are cited
@@ -123,6 +125,19 @@ in place.
 - **Progress (2026-12-17):** relevant sections read of Dybvig & Pezzo (2019, the successor of
   Dybvig 2005), Dai & Yao (2011) and Arjmandi (2023), and the text of art. 33, 66 and 94 LIRPF.
   Dixit (1991) is no longer needed for R15. The exact extent is in `references.md`.
+- **Progress (2026-12-22):** read, in the parts that matter here, Altarovici–Reppen–Soner (2017),
+  Holden & Holden (2013), Dybvig (2005), DeMiguel–Mei–Nogales (2013) and Lynch & Tan (2010).
+  None contradicts the engine:
+  - trade to the boundary with proportional costs, to an inner point with both kinds, and to
+    the target with a fixed cost alone: as `impulse_band` does;
+  - with correlated assets the region is a parallelogram and not a box: true, and worth at most
+    0.02 bp per year (R5);
+  - known future inflows and a near end widen the bands (Holden & Holden; DeMiguel et al.): the
+    first is inside the same 0.02 bp. The engine ignores the second.
+
+  **Not read, because no free copy was found:** Liu (2004), Øksendal & Sulem (2002), Muthuraman &
+  Kumar (2006), Dixit (1991), Dumas (1991). What is cited from them agrees with how the papers
+  above describe them, and no formula of the engine depends on them.
 
 ### R9 — Saturated-regime remainder split deviates from the QP optimum · Low · By design
 - **Where:** `waterfill` (saturated branch).
@@ -134,7 +149,8 @@ in place.
 - **Where:** (P2) in `rebalance.py`, and `waterfill`.
 - **Problem:** The engine minimises ½‖x − w*‖² in plain weight space. True tracking error is
   (x − w*)ᵀ Σ (x − w*). Correlated or volatile assets are treated like any other.
-- **Quantified (2026-12-17):** at most 0.05 bp per year; see R5.
+- **Quantified (2026-12-17):** at most 0.05 bp per year, and 0.02 bp against the exact optimum
+  (2026-12-22); see R5.
 
 ### R11 — Costs, asymmetry and taxes not modelled · Medium · By design
 - **Problem:**
@@ -205,6 +221,8 @@ in place.
 - **Problem:** `impulse_band` charges F per asset independently. In practice one rebalancing
   event can repair several assets at once and share a single fixed cost. That would make κ
   slightly too low and the outer bands slightly too wide.
+- **Bounded (2026-12-22, `research/optimal_policy.py`):** with 2 EUR per event shared by all the
+  transfers, the exact optimum gains at most 0.02 bp per year.
 
 ### R18 — Continuous-monitoring assumption · Medium · By design
 - **Problem:** All band results assume continuous monitoring. With discrete checks (e.g.
@@ -620,10 +638,16 @@ likely than a real move of that size.
 - **Safety.** The preview names the operation before anything is removed, and the previous
   file stays as `ledger.csv.bak`.
 
-### N14 — The ledger lock is untested on Windows · Low · Open
+### N14 — The ledger lock was untested on Windows · Low · **Fixed**
 `aquifer.io` locks `ledger.csv.lock` with `fcntl` on Linux and macOS, and with `msvcrt` on
-Windows. Only the POSIX path runs in the test suite, as in N5. **To close:** a Windows job in
-the CI workflow; it cannot be checked from Linux.
+Windows. Until 2026-12-22 no test tried either with several writers.
+**Resolution (2026-12-22):** a test starts four processes that write at the same time, and it
+fails if the lock is removed. A Windows job in the CI runs it, with the rest of the suite except
+the shell scripts of the Hermes installation. It passes.
+
+### N43 — The bot could not start on Windows · Medium · **Fixed**
+Found by that job: Windows has no time zone database, so `Europe/Madrid` was unknown. `tzdata` is
+now a dependency there.
 
 ### N15 — Core warnings stay in English in a Spanish bot · Low · **Fixed**
 - **Where:** `aquifer.bot.render`.
@@ -836,6 +860,26 @@ case.
 says whether an incoming transfer counts as a repurchase (art. 33.5 LIRPF). The tax shown assumes
 it does not, and a warning says so. **To close it:** a DGT ruling, or a plan that refills another
 fund first.
+
+### N40 — `withdraw` advised steps that could not be carried out as told · Medium · **Fixed**
+Found on 2026-12-22 with 1,200 random portfolios, just after adding the command:
+- the transfers after the sale could move money still in transit (N36), with no warning;
+- it suggested leaving part of the sale for January in any month, even in March; now only in
+  November and December;
+- the option that transfers first did not repeat the warning about losses;
+- it listed transfers of a few cents; now none under 1 EUR.
+
+### N41 — The error about a plan with a single fund suggested a setting that does not help · Low · **Fixed**
+- **Problem:** with one fund that no other fund can exchange with, plus ETFs, and `fixed_cost` at
+  its default of 0, `status`, `recommend`, `withdraw` and `plan check` stop with
+  `CollapsedBandError` (M11). The message proposed `RebalanceConfig.transfer_cost`, an internal
+  name that changes nothing here, because that fund has no transfers.
+- **Resolution (2026-12-22):** the message names `fixed_cost`, which works in every case, as it is
+  written in `plan.toml`, in English and Spanish. The library keeps its own error.
+
+### N42 — An untouched template plan gave a technical error · Low · **Fixed**
+After `aquifer init`, `status`, `recommend` and `withdraw` said "plan.toml: assets: Field required".
+Now they say that the plan has no assets yet and to add them.
 
 ### N18 — Appending to a hand-written log broke its columns · Medium · **Fixed**
 - **Where:** `aquifer.io.append_operation`.

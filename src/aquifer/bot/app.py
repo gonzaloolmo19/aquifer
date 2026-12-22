@@ -293,7 +293,7 @@ class Bot:
 
     def _error(self, err: Exception) -> str:
         first = err.args[0] if err.args else None
-        if isinstance(err, ValuationError):
+        if isinstance(err, (InputError, ValuationError)):
             detail = "\n".join(say(self.lang, p) for p in err.problems)
         elif isinstance(first, Notice):
             detail = say(self.lang, first)

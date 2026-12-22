@@ -78,6 +78,24 @@ check should wait when the next contribution could fix the drift for free. In we
 On 100,000 EUR, 0.01 bp is 0.10 EUR a year. Neither rule is worth having. What does reduce the
 number of transfers is `fixed_cost`: with 2 EUR, from 0.8–4.1 a year to 0.03–0.25.
 
+### Against the exact optimum
+
+[`research/optimal_policy.py`](../research/optimal_policy.py) (2026-12-22) finds the best policy
+of all by dynamic programming, whatever the shape of its bands, as Altarovici, Reppen & Soner
+(2017) do. Three correlated funds, 50,000 EUR, monthly steps. Loss in bp per year:
+
+| Portfolio | Fixed cost | No inflow: engine / optimum | 0.25 %/month | 0.5 %/month |
+|---|---|---|---|---|
+| World 50, emerging 20, bonds 30 | 0 | 0.345 / 0.327 | 0.254 / 0.246 | 0.184 / 0.177 |
+| World 50, emerging 20, bonds 30 | 2 EUR | 0.633 / 0.618 | 0.431 / 0.416 | 0.286 / 0.270 |
+| World 50, small 30, emerging 20 | 0 | 0.202 / 0.195 | 0.122 / 0.119 | 0.073 / 0.068 |
+| World 50, small 30, emerging 20 | 2 EUR | 0.376 / 0.360 | 0.193 / 0.182 | 0.101 / 0.088 |
+
+**The engine is within 0.02 bp per year of the optimum: 0.10 EUR a year on 50,000 EUR.** That is
+all that covariances, look-ahead to the next contribution and one shared fixed cost could add
+together, and the optimum knows the covariances exactly. Grids of 31, 51 and 71 nodes agree.
+Limits: small-gap dynamics, λ = 1.5, one wealth, and no ETFs.
+
 ## Decisions this supports
 
 | Question | Answer | Issue |

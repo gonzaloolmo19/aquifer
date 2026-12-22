@@ -13,7 +13,6 @@ import pytest
 from aquifer.advice import format_recommendation, recommend
 from aquifer.cli import main
 from aquifer.contracts import Operation, Plan, PriceQuote, Recommendation
-from aquifer.engine.rebalance import CollapsedBandError
 from aquifer.holdings import LedgerError, replay
 from aquifer.io import (
     InputError,
@@ -176,7 +175,7 @@ def test_recommendation_round_trips_through_json(tmp_path: Path) -> None:
 
 
 def test_free_funds_without_transfer_cost_are_refused() -> None:
-    with pytest.raises(CollapsedBandError):
+    with pytest.raises(ValuationError, match="fixed_cost = 2.0"):
         recommend(make_plan(transfer_cost=0.0), OPS, PRICES, DAY)
 
 
