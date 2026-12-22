@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="366" viewBox="0 0 840 366" font-family="system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif" role="img" aria-labelledby="t">
+<title id="t">Yearly loss of each way of contributing, in basis points: Split each contribution by target weight 2.00; Below target first, reset to target every month 1.78; Below target first, reset to target every year 0.50; Below target first, never rebalance 0.37; Below target first, rebalance 5 points off 0.30; aquifer 0.26</title>
+<rect width="840" height="366" rx="8" fill="#ffffff"/>
+<text x="24" y="38" font-size="18" font-weight="600" fill="#191919">Where the contribution goes matters most; the rest is fine-tuning</text>
+<text x="24" y="62" font-size="14" fill="#666666">Simulated loss against holding the exact target for free, in basis points per year (lower is better).</text>
+<text x="24" y="82" font-size="14" fill="#666666">Four assets, contributing 0.5% of the portfolio each month.</text>
+<text x="360" y="120" font-size="14" text-anchor="end" fill="#191919">Split each contribution by target weight</text>
+<path d="M372 104h376.0a4.0 4.0 0 0 1 4.0 4.0v14.0a4.0 4.0 0 0 1 -4.0 4.0h-376.0z" fill="#c4c4c4"/>
+<text x="760" y="120" font-size="14" fill="#191919">2.00</text>
+<text x="360" y="158" font-size="14" text-anchor="end" fill="#191919">Below target first, reset to target every month</text>
+<path d="M372 142h334.2a4.0 4.0 0 0 1 4.0 4.0v14.0a4.0 4.0 0 0 1 -4.0 4.0h-334.2z" fill="#c4c4c4"/>
+<text x="718" y="158" font-size="14" fill="#191919">1.78</text>
+<text x="360" y="196" font-size="14" text-anchor="end" fill="#191919">Below target first, reset to target every year</text>
+<path d="M372 180h91.0a4.0 4.0 0 0 1 4.0 4.0v14.0a4.0 4.0 0 0 1 -4.0 4.0h-91.0z" fill="#c4c4c4"/>
+<text x="475" y="196" font-size="14" fill="#191919">0.50</text>
+<text x="360" y="234" font-size="14" text-anchor="end" fill="#191919">Below target first, never rebalance</text>
+<path d="M372 218h66.3a4.0 4.0 0 0 1 4.0 4.0v14.0a4.0 4.0 0 0 1 -4.0 4.0h-66.3z" fill="#c4c4c4"/>
+<text x="450" y="234" font-size="14" fill="#191919">0.37</text>
+<text x="360" y="272" font-size="14" text-anchor="end" fill="#191919">Below target first, rebalance 5 points off</text>
+<path d="M372 256h53.0a4.0 4.0 0 0 1 4.0 4.0v14.0a4.0 4.0 0 0 1 -4.0 4.0h-53.0z" fill="#c4c4c4"/>
+<text x="437" y="272" font-size="14" fill="#191919">0.30</text>
+<text x="360" y="310" font-size="14" text-anchor="end" fill="#191919" font-weight="600">aquifer</text>
+<path d="M372 294h45.4a4.0 4.0 0 0 1 4.0 4.0v14.0a4.0 4.0 0 0 1 -4.0 4.0h-45.4z" fill="#257de0"/>
+<text x="429" y="310" font-size="14" fill="#191919" font-weight="600">0.26</text>
+<path d="M372 98V324" stroke="#d9d9d9"/>
+</svg>
