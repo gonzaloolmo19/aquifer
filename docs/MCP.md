@@ -96,7 +96,7 @@ Recording takes two steps, as in the CLI and the bot:
   confirmation can therefore come in a later conversation, or after the agent restarted.
 - The server's instructions tell the agent to show you the preview and wait for your yes.
   Being an instruction, it relies on the agent obeying. For approval that does not depend
-  on the agent, see [Approving writes yourself](#approving-writes-yourself-hermes).
+  on the agent, see [Approving writes yourself](#approving-writes-yourself).
 
 A fund transfer is two operations, days apart. `transfer_out` is recorded when the source
 fund is redeemed. `transfer_in` is recorded when the units reach the destination; its
@@ -177,10 +177,31 @@ For a real guarantee, mount the plan folder read-only over itself in the
 Then apply proposals from outside the container: from a computer, with
 `aquifer plan apply <share>/aquifer/data/plan.proposed.toml --home <share>/aquifer/data --plan <share>/aquifer/plan/plan.toml`.
 
-### Approving writes yourself (Hermes)
+### Approving writes yourself
 
-According to the Hermes documentation, every tool call to a server with `trust: untrusted`
-asks for your approval. Declaring aquifer twice puts only `confirm` behind that approval,
+Start the server with `--ask` and aquifer asks **you**, not the agent, before every write:
+
+```yaml
+mcp_servers:
+  aquifer:
+    command: "/opt/data/aquifer/bin/aquifer"
+    args: ["mcp", "--ask", "--lang", "es"]
+```
+
+When the agent calls `confirm`, your application shows you the summary with a yes/no
+question. The agent cannot answer it. Its instructions change too, so it does not ask you a
+second time in the chat.
+
+- It uses *elicitation*, a standard part of MCP. According to its documentation, Hermes
+  supports it without any setting, shows it in the chat, waits 5 minutes, does not let its
+  automatic approval mode (`/yolo`) answer, and declines in cron jobs.
+- In an application without elicitation, `confirm` fails and nothing is written. Remove
+  `--ask` there.
+- It has been tested with the MCP library, not yet with a real Hermes: record one operation
+  before relying on it ([`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) N21).
+
+**Without elicitation,** Hermes has another way. According to its documentation, every tool call to a server with `trust: untrusted`
+asks for your approval, unless its automatic approval mode is on. Declaring aquifer twice puts only `confirm` behind that approval,
 so the agent cannot write without your consent, whatever it decides:
 
 ```yaml
@@ -294,7 +315,7 @@ shell's `PATH`.
   - the previews and the checks;
   - the `.bak` copy and `preview_undo`;
   - `--read-only`;
-  - the Hermes approval of `confirm` described above.
+  - `--ask`, or the Hermes approval of `confirm`, [described above](#approving-writes-yourself).
 - **Agents with their own file tools,** like Hermes, could edit the files directly. A
   changed plan is reported, and an optional read-only mount prevents it
   ([Protecting the plan](#protecting-the-plan)). The log stays writable, so keep its `.bak`

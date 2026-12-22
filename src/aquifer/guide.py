@@ -105,6 +105,9 @@ Kinds:
 - transfer_in: the destination fund received the units, usually 2-5 business days later.
   asset = destination fund, units = units received; the source is found automatically if
   only one transfer to that fund is in transit. No amount needed: the tax history is kept.
+- split: units = new units for each old one (10 for 10-for-1, 0.1 for a 1-for-10 reverse
+  split), no amount. date = first day at the new price. Cost and dates do not change, and it
+  is not taxed. A sign of one: a price held back for moving to about 1/2, 1/5 or 1/10.
 
 Rules:
 - Units and amounts must be what the broker reports, not the estimates of a recommendation.
@@ -146,7 +149,8 @@ A new price replaces the stored one only if:
 - it is not dated in the future, and not older than the stored one;
 - it moves less than 15 % from the stored price. A larger move is held back (wrong listing,
   split, bad tick are likelier than a real move). Show it to the investor; if they confirm
-  it is right, confirm(accept_token) stores it.
+  it is right, confirm(accept_token) stores it. After a split, record the split too (topic
+  "operations"), or the portfolio's value will be wrong.
 Fund prices (NAV) usually lag one business day; ETF prices may be intraday. A price older
 than max_price_age_days (7 by default) produces a warning in status and recommend.
 If an asset keeps failing, the plan can name another source (price_source, price_symbol).

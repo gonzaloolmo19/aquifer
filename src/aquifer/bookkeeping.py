@@ -30,6 +30,7 @@ from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.holdings import UNIT_TOL, Holdings, LedgerError, replay
+from aquifer.notices import Notice, notice
 from aquifer.tax import (
     LOSS_WINDOW_MONTHS,
     estimate_sale,
@@ -100,10 +101,11 @@ def pending_source(plan: Plan, holdings: Holdings, target: str) -> str:
     """
     sources = list(dict.fromkeys(p.source for p in holdings.pending if p.target == target))
     if not sources:
-        raise OperationError(f"no transfer to {plan.label(target)} is in transit")
+        raise OperationError(notice("none_in_transit", target=plan.label(target)))
     if len(sources) > 1:
         names = ", ".join(plan.label(s) for s in sources)
-        raise OperationError(f"transfers to {plan.label(target)} come from {names}: say which")
+        raise OperationError(
+            notice("several_in_transit", target=plan.label(target), names=names))
     return sources[0]
 
 
@@ -160,16 +162,16 @@ def preview(
     involved = [op.isin] + ([op.counterparty] if op.counterparty is not None else [])
     for isin in involved:
         if isin not in plan.isins:
-            raise OperationError(f"{isin} is not in the plan")
+            raise OperationError(notice("not_in_plan", isin=isin))
     if op.date > today:
-        raise OperationError(f"the date {op.date} is in the future")
+        raise OperationError(notice("future_date", date=op.date))
     problems = check_operations(plan, [op])
     if problems:
         raise OperationError(problems[0])
     try:
         before = replay(operations)
     except LedgerError as err:
-        raise OperationError(f"the log already has a problem: {err.detail}") from None
+        raise OperationError(notice("log_problem", detail=err.detail)) from None
     try:
         after = replay([*operations, op])
     except LedgerError as err:
@@ -182,16 +184,17 @@ def preview(
         gain = after.realized_gain(year) - before.realized_gain(year)
         tax = incremental_tax(gain, before.realized_gain(year))
 
-    warnings: list[str] = []
+    warnings: list[Notice] = []
     unit_price = op.amount / op.units if op.amount is not None else None
-    last = latest_prices(prices, op.date).get(op.isin)
+    last = latest_prices(prices, op.date, after.splits).get(op.isin)
     if unit_price is not None and last is not None:
         gap = unit_price / last.price - 1.0
         if abs(gap) > PRICE_CHECK:
-            warnings.append(
-                f"{unit_price:,.4f} EUR per unit is {gap:+.1%} from the last known price "
-                f"{last.price:,.4f} ({last.date}): check the units and the amount"
-            )
+            warnings.append(notice("price_gap", price=unit_price, gap=gap, last=last.price,
+                                   date=last.date))
+    if op.kind == "split" and last is not None and last.date < op.date:
+        told = latest_prices(prices, op.date, before.splits)[op.isin].price
+        warnings.append(notice("split_price", last=told, date=last.date, price=last.price))
     if op.kind == "transfer_in" and last is not None:
         remaining = list(after.pending)
         settled = []
@@ -205,35 +208,22 @@ def preview(
             expected = amount / last.price
             gap = op.units / expected - 1.0
             if abs(gap) > TRANSFER_CHECK:
-                warnings.append(
-                    f"{op.units:,.4f} units received for {amount:,.2f} EUR in transit: at the "
-                    f"last known price {last.price:,.4f} ({last.date}) that is about "
-                    f"{expected:,.4f} units ({gap:+.1%}); check the units"
-                )
+                warnings.append(notice("units_gap", units=op.units, amount=amount, last=last.price,
+                                       date=last.date, expected=expected, gap=gap))
     if any(same_operation(op, other) for other in operations):
-        warnings.append("an identical operation is already in the log: is this a repeat?")
+        warnings.append(notice("repeated"))
     if before.as_of is not None and op.date < before.as_of:
-        warnings.append(
-            f"dated before the last operation ({before.as_of}); the log is replayed in date order"
-        )
+        warnings.append(notice("back_dated", date=before.as_of))
     if op.kind == "transfer_out":
-        warnings.append(
-            "the money counts as in transit until the transfer in is recorded "
-            "(aquifer transfer in)"
-        )
+        warnings.append(notice("until_transfer_in"))
     if op.kind == "buy":
         kind = plan.asset(op.isin).kind
         sold = repurchase_blocks_loss(before.disposals, op.isin, kind, op.date)
         if sold is not None:
-            warnings.append(
-                f"{op.isin} was sold at a loss on {sold}: buying it within "
-                f"{LOSS_WINDOW_MONTHS[kind]} months defers that loss (art. 33.5 LIRPF)"
-            )
+            warnings.append(notice("loss_deferred", isin=op.isin, date=sold,
+                                   months=LOSS_WINDOW_MONTHS[kind]))
     if op.kind == "sell" and gain is not None and gain < 0.0:
-        warnings.append(
-            "a loss only counts if no units of the same asset are bought within two months "
-            "before or after the sale (one year for unlisted funds; art. 33.5 LIRPF)"
-        )
+        warnings.append(notice("loss_rule"))
     return Preview(
         operation=op,
         before={i: Position.of(before, i) for i in involved},
@@ -320,33 +310,30 @@ def simulate_sale(
     try:
         holdings = replay(operations, today)
     except LedgerError as err:
-        raise OperationError(f"the log has a problem: {err.detail}") from None
-    quote = latest_prices(prices, today).get(isin)
+        raise OperationError(notice("log_problem", detail=err.detail)) from None
+    quote = latest_prices(prices, today, holdings.splits).get(isin)
     if quote is None:
-        raise OperationError(f"{isin} has no known price; run a price update first")
+        raise OperationError(notice("no_known_price", isin=isin))
     held = holdings.units(isin)
     if held <= 0.0:
-        raise OperationError(f"no units of {isin} are held")
+        raise OperationError(notice("none_held", isin=isin))
     if units is None:
         assert amount is not None
         units = amount / quote.price
     if not (math.isfinite(units) and units > 0.0):
-        raise OperationError("the amount to sell must be positive")
+        raise OperationError(notice("sell_not_positive"))
     if units > held + UNIT_TOL * max(1.0, held):
-        raise OperationError(f"selling {units:,.6g} units, but only {held:,.6g} are held")
+        raise OperationError(notice("sell_too_many", units=units, held=held))
     units = min(units, held)
     prior = holdings.realized_gain(today.year)
     est = estimate_sale(holdings.lots_of(isin), units * quote.price, quote.price, prior)
-    notes: list[str] = []
+    notes: list[Notice] = []
     if est.gain < 0.0:
-        notes.append(
-            "a loss only counts if no units of the same asset are bought within two months "
-            "before or after the sale (one year for unlisted funds; art. 33.5 LIRPF)"
-        )
+        notes.append(notice("loss_rule"))
     if plan.asset(isin).kind == "fund":
-        notes.append("moving to another fund with a transfer (traspaso) defers this tax")
+        notes.append(notice("transfer_defers"))
     stale = (today - quote.date).days
     if stale > 7:
-        notes.append(f"the price is from {quote.date}, {stale} days ago")
+        notes.append(notice("sale_price_old", date=quote.date, days=stale))
     return SaleSimulation(isin, units, held, quote.price, quote.date, est.proceeds, est.cost,
                           est.gain, prior, est.tax, tuple(notes))

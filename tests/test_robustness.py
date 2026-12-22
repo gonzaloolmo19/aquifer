@@ -1,4 +1,4 @@
-"""Regressions of the December 2026 review: KNOWN_ISSUES N28 to N37.
+"""Regressions of the December 2026 review: KNOWN_ISSUES N28 to N38.
 
 Each test reproduces a fault found by running the program, not by reading it: a damaged
 log, figures recorded against the wrong asset, a bot that stopped, orders nobody can place.
@@ -39,6 +39,7 @@ from aquifer.bot.app import Bot
 from aquifer.bot.flow import parse_amount, parse_number
 from aquifer.bot.telegram import Telegram, TelegramError
 from aquifer.cli import main
+from aquifer.contracts.config import Config
 from aquifer.contracts.ledger import Operation
 from aquifer.contracts.recommendation import Recommendation
 from aquifer.holdings import Disposal
@@ -365,3 +366,33 @@ def test_buying_back_after_a_loss_is_flagged() -> None:
            Operation(date=dt.date(2026, 12, 1), kind="sell", isin=SCV, units=10, amount=800)]
     pv = preview(plan, ops, (), make_operation(plan, "buy", "scv", 1, 80, DAY), DAY)
     assert any("defers that loss" in w for w in pv.warnings)
+
+
+# ------------------------------------------------------- N38: an outage between two chats
+
+
+def test_an_outage_half_way_does_not_repeat_the_message_to_the_first_chat(home: Path) -> None:
+    other = CHAT + 1
+    config = Config.model_validate({"timezone": "Europe/Madrid", "telegram": {
+        "chat_ids": [CHAT, other], "language": "es"}})
+    when = dt.datetime(2027, 1, 5, 9, 0, 30, tzinfo=MADRID)
+    web = Web(STEADY, day="2027-01-04")
+    bot, fake, _ = make_bot(home, when, web, config)
+
+    def second_chat_fails(url: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
+        if payload.get("chat_id") == other:
+            raise OSError("network down")
+        return fake(url, payload, timeout)
+
+    bot.api = Telegram("TOKEN", post=second_chat_fails)
+    for _ in range(2):
+        with pytest.raises(TelegramError):
+            bot.tick()
+    assert [m["chat_id"] for m in fake.sent()] == [CHAT]
+
+    # Even after a restart, only the chat left out gets the message, once.
+    later, fake2, _ = make_bot(home, when + dt.timedelta(minutes=5), web, config)
+    later.tick()
+    later.tick()
+    assert [m["chat_id"] for m in fake2.sent()] == [other]
+    assert "told" not in later.state

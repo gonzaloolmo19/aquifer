@@ -14,6 +14,7 @@ from pydantic import Field, model_validator
 from aquifer.contracts.common import Contract, Currency, Isin
 from aquifer.engine.leland import DEFAULT_TRACKING_AVERSION
 from aquifer.engine.rebalance import RebalanceConfig
+from aquifer.notices import notice
 from aquifer.portfolio import Asset, Portfolio
 
 __all__ = ["DEFAULT_FUND_GROUP", "AssetKind", "AssetSpec", "Contribution", "Plan", "Policy"]
@@ -201,7 +202,7 @@ class Plan(Contract):
             if key.upper() == spec.isin or (spec.alias is not None and key.lower() == spec.alias):
                 return spec
         names = ", ".join(spec.alias or spec.isin for spec in self.assets)
-        raise KeyError(f"no asset {ref!r} in the plan; use one of: {names}")
+        raise KeyError(notice("unknown_asset", ref=ref, names=names))
 
     def label(self, isin: str) -> str:
         """Alias, else name, else ISIN: how to show an asset in short."""

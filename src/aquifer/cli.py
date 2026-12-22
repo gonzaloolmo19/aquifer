@@ -8,7 +8,7 @@ Data commands work on a data folder (``--home``, ``$AQUIFER_HOME`` or
 * ``status``: weights, bands, gains, warnings.
 * ``recommend [AMOUNT]``: where the contribution goes, and transfers.
 * ``fetch``: download the latest prices.
-* ``buy``, ``sell``, ``transfer out``, ``transfer in``: record an operation,
+* ``buy``, ``sell``, ``transfer out``, ``transfer in``, ``split``: record an operation,
   after a preview and a confirmation (``--yes`` skips the question).
 * ``undo``: remove the last recorded operation.
 * ``history``: the last operations.
@@ -194,6 +194,12 @@ def _parser() -> argparse.ArgumentParser:
                       help="source fund; needed only if several transfers are in transit")
     t_in.add_argument("--amount", type=_number, default=None, help="EUR subscribed (optional)")
 
+    split = sub.add_parser("split", parents=[_files(), rec_opts],
+                           help="record a split: the units change, the total cost does not")
+    split.add_argument("asset", help="alias or ISIN")
+    split.add_argument("ratio", type=_number,
+                       help="new units for each old one: 10 for 10-for-1, 0.1 for 1-for-10")
+
     undo = sub.add_parser("undo", parents=[_files()], help="remove the last recorded operation")
     undo.add_argument("-y", "--yes", action="store_true", help="remove without asking")
 
@@ -249,6 +255,10 @@ def _parser() -> argparse.ArgumentParser:
                          help="serve the MCP tools for agents over stdio (needs aquifer[mcp])")
     mcp.add_argument("--read-only", action="store_true",
                      help="only the reading tools: no price update, nothing recorded")
+    mcp.add_argument("--ask", action="store_true",
+                     help="ask you directly, through the agent's application, before every write")
+    mcp.add_argument("--lang", choices=["en", "es"], default=None,
+                     help="language of that question (default: config.toml, else en)")
 
     deploy = sub.add_parser("deploy", parents=[_files()],
                             help="copy aquifer and the data to a folder for an agent's "
@@ -455,8 +465,9 @@ def _mcp(args: argparse.Namespace) -> int:
     except ImportError:
         raise InputError(['the MCP server needs the optional extra: pip install "aquifer[mcp]"'])
     # stdout carries the protocol: nothing else may be printed there.
-    service = Service(ws, config.now, None if args.read_only else http_get, pause=FETCH_PAUSE)
-    mcp_server.run(service, read_only=args.read_only)
+    service = Service(ws, config.now, None if args.read_only else http_get, pause=FETCH_PAUSE,
+                      lang=args.lang or config.telegram.language)
+    mcp_server.run(service, read_only=args.read_only, ask=args.ask)
     return 0
 
 
@@ -513,6 +524,8 @@ def _describe(plan: Plan, op: Operation) -> str:
         assert op.counterparty is not None
         head = (f"Transfer out: redeem {op.units:,.6g} units of {name}{amount}, "
                 f"going to {plan.label(op.counterparty)}")
+    elif op.kind == "split":
+        head = f"Split of {name}: {op.units:,.6g} new units for each old one"
     else:
         assert op.counterparty is not None
         head = f"Transfer in: {op.units:,.6g} units of {name} received from {plan.label(op.counterparty)}"
@@ -582,6 +595,8 @@ def _operation_in(args: argparse.Namespace, ask: Ask, ws: Workspace, plan: Plan)
     if args.command in ("buy", "sell"):
         kind = args.command
         op = make_operation(plan, kind, args.asset, args.units, args.amount, date, note=args.note)
+    elif args.command == "split":
+        op = make_operation(plan, "split", args.asset, args.ratio, None, date, note=args.note)
     elif args.direction == "out":
         op = make_operation(plan, "transfer_out", args.source, args.units, args.amount, date,
                             counterparty=args.target, note=args.note)
@@ -749,7 +764,7 @@ def main(argv: Sequence[str] | None = None, ask: Ask = _ask) -> int:
             return _recommend(args)
         if args.command == "fetch":
             return _fetch(args)
-        if args.command in ("buy", "sell", "transfer"):
+        if args.command in ("buy", "sell", "transfer", "split"):
             return _operation(args, ask)
         if args.command == "undo":
             return _undo(args, ask)

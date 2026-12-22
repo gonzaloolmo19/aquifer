@@ -2,7 +2,7 @@
 
 Used by the bot and by ``aquifer notify``. Plain text (no Markdown), so names
 with ``*`` or ``_`` are shown as they are. Assets are called by their alias or
-name. Warnings and errors produced by the core are in English.
+name. Texts of the core are translated by :func:`~aquifer.bot.i18n.say`.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from aquifer.bookkeeping import Preview, SaleSimulation
 from aquifer.bot.flow import Step
-from aquifer.bot.i18n import money, number, pct, t, units
+from aquifer.bot.i18n import money, number, pct, say, t, units
 from aquifer.contracts.config import Language
 from aquifer.contracts.ledger import Operation
 from aquifer.contracts.plan import Plan
@@ -43,8 +43,8 @@ def _date(lang: Language, day: object) -> str:
     return text
 
 
-def _warnings(plan: Plan, rec: Recommendation) -> list[str]:
-    return [f"⚠️ {plan.named(w)}" for w in rec.warnings]
+def _warnings(lang: Language, plan: Plan, rec: Recommendation) -> list[str]:
+    return [f"⚠️ {plan.named(say(lang, w))}" for w in rec.warnings]
 
 
 def _drift(lang: Language, plan: Plan, rec: Recommendation) -> list[str]:
@@ -79,7 +79,7 @@ def render_status(lang: Language, rec: Recommendation, plan: Plan) -> str:
     if plan.contribution is not None:
         rows.append(t(lang, "next_contribution", amount=money(lang, plan.contribution.amount)))
     rows.extend(_drift(lang, plan, rec))
-    rows.extend(_warnings(plan, rec))
+    rows.extend(_warnings(lang, plan, rec))
     return "\n".join(rows)
 
 
@@ -102,7 +102,7 @@ def render_recommendation(lang: Language, rec: Recommendation, plan: Plan) -> st
     if rec.unresolved:
         rows.append(t(lang, "unresolved", labels=", ".join(plan.label(i) for i in rec.unresolved)))
     rows.extend(_drift(lang, plan, rec))
-    rows.extend(_warnings(plan, rec))
+    rows.extend(_warnings(lang, plan, rec))
     return "\n".join(rows)
 
 
@@ -196,7 +196,7 @@ def render_preview(lang: Language, plan: Plan, pv: Preview) -> str:
     if pv.realized_gain is not None and pv.tax is not None:
         rows.append(t(lang, "pv_gain", gain=money(lang, pv.realized_gain, signed=True),
                       tax=money(lang, pv.tax)))
-    rows.extend(t(lang, "pv_warning", text=plan.named(w)) for w in pv.warnings)
+    rows.extend(t(lang, "pv_warning", text=plan.named(say(lang, w))) for w in pv.warnings)
     return "\n".join(rows)
 
 
@@ -226,7 +226,8 @@ def render_batch(lang: Language, plan: Plan, previews: Sequence[Preview]) -> str
     rows = [t(lang, "summary_head")]
     for pv in previews:
         rows.append(render_operation(lang, plan, pv.operation))
-        rows.extend(f"   {t(lang, 'pv_warning', text=plan.named(w))}" for w in pv.warnings)
+        rows.extend(f"   {t(lang, 'pv_warning', text=plan.named(say(lang, w)))}"
+                    for w in pv.warnings)
     return "\n".join(rows)
 
 
@@ -238,5 +239,5 @@ def render_tax(lang: Language, plan: Plan, sim: SaleSimulation) -> str:
               cost=money(lang, sim.cost), gain=money(lang, sim.gain, signed=True),
               prior=money(lang, sim.prior_gain, signed=True), tax=money(lang, sim.tax),
               rate=pct(lang, sim.effective_rate))]
-    rows.extend(f"⚠️ {plan.named(n)}" for n in sim.notes)
+    rows.extend(f"⚠️ {plan.named(say(lang, n))}" for n in sim.notes)
     return "\n".join(rows)

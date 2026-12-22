@@ -51,12 +51,14 @@ from aquifer.bot.render import (
     render_tax,
 )
 from aquifer.contracts.common import Contract
+from aquifer.contracts.config import Language
 from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import AssetKind, Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import Recommendation
 from aquifer.guide import guide as guide_text
 from aquifer.holdings import LedgerError, replay
+from aquifer.notices import notice
 from aquifer.planning import check_plan, current_plan
 from aquifer.io import (
     InputError,
@@ -109,6 +111,9 @@ def _cli() -> str:
     """The command that runs aquifer here: the launcher of a deployed folder, if any."""
     root = os.environ.get(ENV_ROOT)
     return f"{root}/bin/aquifer" if root else "aquifer"
+
+
+UNKNOWN_TOKEN: Final = "unknown or expired token: preview the change again"
 
 
 class ServiceError(ValueError):
@@ -259,13 +264,14 @@ class OperationInput(Contract):
     """An operation as the investor reports it.
 
     Attributes:
-        kind: ``buy``, ``sell``, ``transfer_out`` (a fund redeemed toward another)
-            or ``transfer_in`` (the destination fund received the units).
+        kind: ``buy``, ``sell``, ``transfer_out`` (a fund redeemed toward another),
+            ``transfer_in`` (the destination fund received the units) or ``split``.
         asset: Alias or ISIN. For a transfer out, the fund redeemed; for a
             transfer in, the fund that received the units.
-        units: Units bought, sold, redeemed or received, as the broker reports.
+        units: Units bought, sold, redeemed or received, as the broker reports. For a
+            split, the new units for each old one (10 for 10-for-1, 0.1 for 1-for-10).
         amount: EUR paid (fees included) for a buy; EUR received for a sale;
-            redemption value for a transfer out. Not used for a transfer in.
+            redemption value for a transfer out. Not used for a transfer in or a split.
         date: Execution date; default today.
         counterparty: The other fund of a transfer. Optional for a transfer in
             when only one transfer to that fund is in transit.
@@ -310,6 +316,8 @@ class Service:
         now: The current time (sets "today" and the token expiry).
         get: How to fetch a price page; ``None`` disables price updates.
         pause: Seconds between assets when fetching prices.
+        lang: Language of :meth:`question`, which the investor reads. The rest is read by
+            the agent and is in English.
     """
 
     def __init__(
@@ -319,11 +327,13 @@ class Service:
         get: Getter | None,
         *,
         pause: float = 1.0,
+        lang: Language = "en",
     ) -> None:
         self.ws = ws
         self.now = now
         self.get = get
         self.pause = pause
+        self.lang = lang
 
     # ------------------------------------------------------------------ helpers
 
@@ -553,7 +563,10 @@ class Service:
             written = any(c.status == "updated" for c in update.changes)
             if written or not self.ws.prices.exists():
                 save_prices(update.quotes, self.ws.prices)
-            token = self._remember("prices", jumps=update.jumps) if update.jumps else None
+            token = None
+            if update.jumps:
+                token, _ = self._remember("prices", render_prices(self.lang, update, plan),
+                                          jumps=[q.model_dump(mode="json") for q in update.jumps])
             changes = tuple(
                 PriceChangeInfo(asset=plan.label(c.spec.isin), isin=c.spec.isin, status=c.status,
                                 old_price=c.old.price if c.old else None,
@@ -588,7 +601,8 @@ class Service:
                 logged.append(op)
                 built.append(op)
             warnings = tuple(plan.named(w) for pv in previews for w in pv.warnings)
-            token, expires = self._store("record", digest, built)
+            token, expires = self._store("record", render_batch(self.lang, plan, previews),
+                                         digest, built)
             return PendingWrite(token=token, expires=expires,
                                 summary=render_batch("en", plan, previews),
                                 operations=tuple(built), warnings=warnings)
@@ -603,7 +617,7 @@ class Service:
                 try:
                     holdings = replay(logged)
                 except LedgerError as err:
-                    raise OperationError(f"the log has a problem: {err.detail}") from None
+                    raise OperationError(notice("log_problem", detail=err.detail)) from None
                 other = pending_source(plan, holdings, plan.resolve(item.asset).isin)
             return make_operation(plan, "transfer_in", item.asset, item.units, item.amount, date,
                                   counterparty=other, note=item.note)
@@ -620,12 +634,20 @@ class Service:
             if not ops:
                 raise ServiceError("no operations to remove")
             last = ops[-1]
-            token, expires = self._store("undo", file_digest(self.ws.ledger), [last])
+            asked = t(self.lang, "undo_head", operation=render_operation(self.lang, plan, last))
+            token, expires = self._store("undo", asked, file_digest(self.ws.ledger), [last])
             return PendingWrite(token=token, expires=expires,
                                 summary="Remove the last operation: "
                                         + render_operation("en", plan, last),
                                 operations=(last,), warnings=())
         return self._guard(run)
+
+    def question(self, token: str) -> str:
+        """What ``confirm(token)`` would write, to ask the investor directly."""
+        entry = self._load_pending().get(token)
+        if entry is None:
+            raise ServiceError(UNKNOWN_TOKEN)
+        return t(self.lang, "mcp_question", summary=entry.get("question", entry["action"]))
 
     def confirm(self, token: str) -> WriteResult:
         """Write a change previewed earlier, after the investor said yes."""
@@ -633,7 +655,7 @@ class Service:
             pending = self._load_pending()
             entry = pending.pop(token, None)
             if entry is None:
-                raise ServiceError("unknown or expired token: preview the change again")
+                raise ServiceError(UNKNOWN_TOKEN)
             self._save_pending(pending)
             action = entry["action"]
             if action == "prices":
@@ -674,19 +696,17 @@ class Service:
         tmp.write_text(json.dumps(pending, indent=1, sort_keys=True), encoding="utf-8")
         tmp.replace(path)
 
-    def _store(self, action: str, digest: str, ops: Sequence[Operation]) -> tuple[str, dt.datetime]:
-        return self._remember_entry(action, digest=digest,
-                                    operations=[o.model_dump(mode="json") for o in ops])
+    def _store(self, action: str, question: str, digest: str,
+               ops: Sequence[Operation]) -> tuple[str, dt.datetime]:
+        return self._remember(action, question, digest=digest,
+                              operations=[o.model_dump(mode="json") for o in ops])
 
-    def _remember(self, action: str, *, jumps: Sequence[PriceQuote]) -> str:
-        token, _ = self._remember_entry(action, jumps=[q.model_dump(mode="json") for q in jumps])
-        return token
-
-    def _remember_entry(self, action: str, **data: Any) -> tuple[str, dt.datetime]:
+    def _remember(self, action: str, question: str, **data: Any) -> tuple[str, dt.datetime]:
         pending = self._load_pending()
         token = secrets.token_hex(6)
         expires = self.now() + dt.timedelta(hours=PENDING_HOURS)
-        pending[token] = {"action": action, "expires": expires.isoformat(), **data}
+        pending[token] = {"action": action, "expires": expires.isoformat(),
+                          "question": question, **data}
         self._save_pending(pending)
         return token, expires
 

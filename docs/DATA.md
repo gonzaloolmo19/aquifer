@@ -101,8 +101,8 @@ date,kind,isin,units,amount,counterparty,note
 2025-06-13,transfer_in,ZZ0000000024,95.2,,ZZ0000000032,
 ```
 
-Append one row per operation, on one line, and never rewrite old rows. `aquifer buy`, `sell` and
-`transfer` do it for you, after a preview and checks ([`CLI.md`](CLI.md)). Blank lines and lines starting with
+Append one row per operation, on one line, and never rewrite old rows. `aquifer buy`, `sell`,
+`transfer` and `split` do it for you, after a preview and checks ([`CLI.md`](CLI.md)). Blank lines and lines starting with
 `#` are ignored.
 
 | kind | isin | units | amount | counterparty |
@@ -111,6 +111,7 @@ Append one row per operation, on one line, and never rewrite old rows. `aquifer 
 | `sell` | Asset sold | Units sold | EUR received, net of fees | — |
 | `transfer_out` | Fund redeemed | Units redeemed | Redemption value in EUR | Destination fund |
 | `transfer_in` | Fund subscribed | Units received | Optional (the cost is inherited) | Source fund |
+| `split` | Asset split | New units for each old one: `10` for 10-for-1, `0.1` for 1-for-10 | — | — |
 
 How the log is read (`aquifer.holdings`):
 
@@ -125,11 +126,15 @@ How the log is read (`aquifer.holdings`):
 - **Arrival.** The preview of a `transfer_in` compares the units received with what the
   money in transit buys at the destination's last price. More than 10 % off raises a
   warning, since a wrong figure would silently change the portfolio's value.
+- **Splits.** Every open lot gets its units multiplied; cost and acquisition dates stay, and
+  nothing is realised. Date it on the first day at the new price: a price stored from before
+  that day is converted, so the portfolio's value does not jump. The next `fetch` will hold
+  the new price back for moving too much: accept it.
 - **Order.** Rows are replayed by date. Rows with the same date keep their order in the file.
-- **Errors.** Selling more than is held, or a `transfer_in` with no earlier matching
-  `transfer_out`, is reported with its line number.
-- **Not supported yet:** dividends, which do not change units; splits; and fees charged as
-  units (KNOWN_ISSUES M15).
+- **Errors.** Selling more than is held, a `transfer_in` with no earlier matching
+  `transfer_out`, or a split of nothing, is reported with its line number.
+- **Not supported:** dividends, which do not change units, and fees charged as units
+  (KNOWN_ISSUES M15).
 
 To start, enter each current position as one `buy` per purchase lot, with its original date
 and cost. The broker's or manager's tax information lists them. For a fund that will only be

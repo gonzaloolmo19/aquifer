@@ -22,6 +22,7 @@ from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import AssetStatus, OrderAdvice, Recommendation
 from aquifer.holdings import Holdings, replay
+from aquifer.notices import notice
 from aquifer.portfolio import Order
 from aquifer.tax import LOSS_WINDOW_MONTHS, repurchase_blocks_loss
 from aquifer.valuation import (
@@ -64,20 +65,15 @@ def _order_warnings(
     for source, amount in leaving.items():
         settled = valuation.asset(source).market_value
         if amount > settled + 0.01:
-            out.append(
-                f"the transfer of {amount:,.2f} EUR out of {source} cannot be placed in full "
-                f"yet: only {settled:,.2f} EUR are there, the rest is still in transit"
-            )
+            out.append(notice("not_settled", amount=amount, source=source, settled=settled))
     for o in orders:
         if o.kind != "contribution":
             continue
         kind = plan.asset(o.target).kind
         sold = repurchase_blocks_loss(holdings.disposals, o.target, kind, as_of)
         if sold is not None:
-            out.append(
-                f"{o.target} was sold at a loss on {sold}: buying it within "
-                f"{LOSS_WINDOW_MONTHS[kind]} months defers that loss (art. 33.5 LIRPF)"
-            )
+            out.append(notice("loss_deferred", isin=o.target, date=sold,
+                              months=LOSS_WINDOW_MONTHS[kind]))
     return out
 
 

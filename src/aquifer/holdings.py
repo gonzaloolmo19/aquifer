@@ -9,6 +9,7 @@ Rules (Spanish personal income tax, LIRPF):
   split among them in proportion to the units they came from.
 * **Acquisition cost** is the amount paid including fees. A sale's gain is its
   net proceeds minus the cost of the lots it consumed.
+* **Splits** multiply the units of every open lot. Cost and dates stay.
 
 Operations are replayed in date order. Ties keep the order of the log.
 Pure functions, no I/O.
@@ -20,12 +21,13 @@ import bisect
 import datetime as dt
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Final
 
 from aquifer.contracts.ledger import Operation
+from aquifer.notices import notice
 
-__all__ = ["Disposal", "Holdings", "LedgerError", "Lot", "PendingTransfer", "replay"]
+__all__ = ["Disposal", "Holdings", "LedgerError", "Lot", "PendingTransfer", "Split", "replay"]
 
 #: Relative tolerance on unit counts (fractional units carry rounding noise).
 UNIT_TOL: Final = 1e-9
@@ -74,6 +76,15 @@ class PendingTransfer:
 
 
 @dataclass(frozen=True, slots=True)
+class Split:
+    """``ratio`` new units of ``isin`` for each old one, from ``date`` on."""
+
+    date: dt.date
+    isin: str
+    ratio: float
+
+
+@dataclass(frozen=True, slots=True)
 class Holdings:
     """State after replaying the log.
 
@@ -83,12 +94,14 @@ class Holdings:
             first within each asset.
         pending: Transfers out whose transfer in has not been recorded.
         disposals: Every realised gain or loss, in date order.
+        splits: Every split, in date order; a price from before one is per old unit.
     """
 
     as_of: dt.date | None
     lots: tuple[Lot, ...]
     pending: tuple[PendingTransfer, ...]
     disposals: tuple[Disposal, ...]
+    splits: tuple[Split, ...] = ()
 
     @property
     def isins(self) -> tuple[str, ...]:
@@ -143,7 +156,7 @@ def _take(book: dict[str, list[Lot]], op: Operation, index: int) -> list[Lot]:
     held = math.fsum(lot.units for lot in lots)
     if op.units > held + UNIT_TOL * max(1.0, held):
         raise LedgerError(
-            index, f"{op.kind} of {op.units:g} units of {op.isin}, but only {held:g} are held"
+            index, notice("more_than_held", kind=op.kind, units=op.units, isin=op.isin, held=held)
         )
     taken: list[Lot] = []
     remaining = op.units
@@ -165,13 +178,14 @@ def replay(operations: Sequence[Operation], as_of: dt.date | None = None) -> Hol
     """Replay the log up to ``as_of`` (inclusive; ``None`` = everything).
 
     Raises:
-        LedgerError: A sale or transfer of more units than held, or a
-            ``transfer_in`` with no matching ``transfer_out``.
+        LedgerError: A sale or transfer of more units than held, a ``transfer_in``
+            with no matching ``transfer_out``, or a split of an asset not held.
     """
     order = sorted(range(len(operations)), key=lambda i: operations[i].date)
     book: dict[str, list[Lot]] = {}
     pending: list[PendingTransfer] = []
     disposals: list[Disposal] = []
+    splits: list[Split] = []
     last: dt.date | None = None
     for i in order:
         op = operations[i]
@@ -196,19 +210,22 @@ def replay(operations: Sequence[Operation], as_of: dt.date | None = None) -> Hol
             pending.append(
                 PendingTransfer(op.date, op.isin, op.counterparty, op.units, op.amount, tuple(taken))
             )
+        elif op.kind == "split":
+            if op.isin not in book:
+                raise LedgerError(i, notice("split_not_held", isin=op.isin, date=op.date))
+            book[op.isin] = [replace(lot, units=lot.units * op.units) for lot in book[op.isin]]
+            splits.append(Split(op.date, op.isin, op.units))
         else:  # transfer_in
             match = next(
                 (p for p in pending if p.source == op.counterparty and p.target == op.isin), None
             )
             if match is None:
                 raise LedgerError(
-                    i,
-                    f"transfer_in to {op.isin} from {op.counterparty} has no earlier "
-                    "transfer_out between those funds",
+                    i, notice("no_transfer_out", target=op.isin, source=op.counterparty)
                 )
             pending.remove(match)
             total = math.fsum(lot.units for lot in match.lots)
             for lot in match.lots:
                 _insert(book, Lot(op.isin, lot.acquired, op.units * lot.units / total, lot.cost))
     lots = tuple(lot for isin_lots in book.values() for lot in isin_lots)
-    return Holdings(last, lots, tuple(pending), tuple(disposals))
+    return Holdings(last, lots, tuple(pending), tuple(disposals), tuple(splits))

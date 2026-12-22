@@ -26,7 +26,8 @@ from typing import Final
 from aquifer.contracts.ledger import Operation
 from aquifer.contracts.plan import AssetSpec, Plan
 from aquifer.contracts.prices import PriceQuote
-from aquifer.holdings import Holdings
+from aquifer.holdings import Holdings, Split
+from aquifer.notices import notice
 from aquifer.portfolio import Portfolio
 
 __all__ = [
@@ -55,10 +56,7 @@ class EmptyPortfolioError(ValuationError):
     """Nothing is held and there is no new cash: there are no weights to judge yet."""
 
     def __init__(self) -> None:
-        super().__init__([
-            "nothing is held yet: record the positions with a buy, or ask for a recommendation "
-            "with an amount to see the first orders"
-        ])
+        super().__init__([notice("nothing_held")])
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,8 +114,14 @@ class Valuation:
         return plan.to_portfolio({a.spec.isin: a.value for a in self.assets})
 
 
-def latest_prices(prices: Iterable[PriceQuote], as_of: dt.date) -> dict[str, PriceQuote]:
-    """Most recent quote per asset on or before ``as_of`` (later rows win ties)."""
+def latest_prices(
+    prices: Iterable[PriceQuote], as_of: dt.date, splits: Iterable[Split] = ()
+) -> dict[str, PriceQuote]:
+    """Most recent quote per asset on or before ``as_of`` (later rows win ties).
+
+    A quote from before one of ``splits`` is per old unit: it is turned into the price of a
+    new one. A quote of the day of the split is taken as already per new unit.
+    """
     out: dict[str, PriceQuote] = {}
     for quote in prices:
         if quote.date > as_of:
@@ -125,6 +129,10 @@ def latest_prices(prices: Iterable[PriceQuote], as_of: dt.date) -> dict[str, Pri
         best = out.get(quote.isin)
         if best is None or quote.date >= best.date:
             out[quote.isin] = quote
+    for split in splits:
+        best = out.get(split.isin)
+        if best is not None and best.date < split.date <= as_of:
+            out[split.isin] = best.model_copy(update={"price": best.price / split.ratio})
     return out
 
 
@@ -144,14 +152,14 @@ def check_operations(plan: Plan, operations: Iterable[Operation]) -> list[str]:
             continue
         if "etf" in (a.kind, b.kind):
             problems.append(
-                f"{op.date} {op.kind} between {op.isin} and {op.counterparty}: an ETF "
-                "cannot be transferred tax-free (art. 94.1.a LIRPF); record a sell and a buy"
+                notice("etf_transfer", date=op.date, kind=op.kind, isin=op.isin,
+                       other=op.counterparty)
             )
         elif a.transfer_group != b.transfer_group:
             problems.append(
-                f"{op.date} {op.kind} between {op.isin} and {op.counterparty}: the plan "
-                f"puts them in different transfer groups ({a.transfer_group!r}, "
-                f"{b.transfer_group!r})"
+                notice("group_transfer", date=op.date, kind=op.kind, isin=op.isin,
+                       other=op.counterparty, group=a.transfer_group,
+                       other_group=b.transfer_group)
             )
     return problems
 
@@ -171,35 +179,34 @@ def value(
     for isin in holdings.isins:
         if isin not in in_plan:
             problems.append(
-                f"{isin} is held ({holdings.units(isin):g} units) but is not in the plan"
+                notice("held_not_in_plan", isin=isin, units=holdings.units(isin))
             )
     for p in holdings.pending:
         if p.target not in in_plan:
-            problems.append(f"transfer from {p.source} to {p.target}: {p.target} is not in the plan")
+            problems.append(notice("target_not_in_plan", source=p.source, target=p.target))
             continue
         warnings.append(
-            f"{p.amount:,.2f} EUR in transit from {p.source} to {p.target} since {p.date}; "
-            f"counted in {p.target}"
+            notice("in_transit", amount=p.amount, source=p.source, target=p.target, date=p.date)
         )
         if (as_of - p.date).days > PENDING_WARN_DAYS:
             warnings.append(
-                f"the transfer from {p.source} to {p.target} of {p.date} is still pending after "
-                f"{(as_of - p.date).days} days: record its transfer_in if it has settled"
+                notice("transfer_pending", source=p.source, target=p.target, date=p.date,
+                       days=(as_of - p.date).days)
             )
 
-    quotes = latest_prices(prices, as_of)
+    quotes = latest_prices(prices, as_of, holdings.splits)
     max_age = plan.policy.max_price_age_days
     assets: list[AssetValuation] = []
     for spec in plan.assets:
         units = holdings.units(spec.isin)
         quote = quotes.get(spec.isin)
         if units > 0.0 and quote is None:
-            problems.append(f"{spec.isin} is held but has no price on or before {as_of}")
+            problems.append(notice("held_without_price", isin=spec.isin, date=as_of))
             continue
         if units > 0.0 and quote is not None and (as_of - quote.date).days > max_age:
             warnings.append(
-                f"price of {spec.isin} is from {quote.date}, "
-                f"{(as_of - quote.date).days} days before {as_of}"
+                notice("price_old", isin=spec.isin, date=quote.date,
+                       days=(as_of - quote.date).days, as_of=as_of)
             )
         market = units * quote.price if quote is not None else 0.0
         assets.append(

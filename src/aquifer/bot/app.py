@@ -48,7 +48,7 @@ from aquifer.bot.flow import (
     steps_for_arrivals,
     steps_for_orders,
 )
-from aquifer.bot.i18n import t
+from aquifer.bot.i18n import say, t
 from aquifer.bot.render import (
     render_batch,
     render_history,
@@ -80,10 +80,11 @@ from aquifer.io import (
     save_prices,
     save_state,
 )
+from aquifer.notices import Notice
 from aquifer.schedule import due_jobs
 from aquifer.sources import Getter, update_prices, with_jumps_accepted
 from aquifer.tasks import run_task
-from aquifer.valuation import EmptyPortfolioError
+from aquifer.valuation import EmptyPortfolioError, ValuationError
 from aquifer.workspace import Workspace
 
 __all__ = [
@@ -281,27 +282,35 @@ class Bot:
         covered = any(job.task == "recommend" for job, _ in due)
         for job, slot in sorted(due, key=lambda d: d[0].task != "recommend"):
             if not (covered and job.task == "check"):
-                self._run_job(job, now.date())
+                self._run_job(job, slot, now.date())
             done[job.key] = slot.isoformat()
+            self.state.pop("told", None)
             self._save()
 
     def _error(self, err: Exception) -> str:
-        detail = str(err.args[0]) if isinstance(err, KeyError) else str(err)
+        first = err.args[0] if err.args else None
+        if isinstance(err, ValuationError):
+            detail = "\n".join(say(self.lang, p) for p in err.problems)
+        elif isinstance(first, Notice):
+            detail = say(self.lang, first)
+        else:
+            detail = str(first) if isinstance(err, KeyError) else str(err)
         plan = self._plan_or_none()
         return t(self.lang, "error", detail=plan.named(detail) if plan else detail)
 
-    def _run_job(self, job: Job, today: dt.date) -> None:
+    def _run_job(self, job: Job, slot: dt.datetime, today: dt.date) -> None:
+        run = f"{job.key} {slot.isoformat()}"
         try:
             report = run_task(job.task, self.ws, today, self.get, pause=self.pause)
         except EmptyPortfolioError:
             log.info("%s: nothing is held yet", job.task)
             return
         except (InputError, OperationError, ValueError, OSError) as err:
-            self._broadcast(_Reply(self._error(err)))
+            self._broadcast(run, _Reply(self._error(err)))
             return
         except Exception as err:  # a fault of aquifer: say it once per slot and stay alive
             log.exception("the scheduled task %s failed", job.task)
-            self._broadcast(_Reply(self._error(RuntimeError(f"{type(err).__name__}: {err}"))))
+            self._broadcast(run, _Reply(self._error(RuntimeError(f"{type(err).__name__}: {err}"))))
             return
         if job.task == "check" and not report.needs_attention:
             log.info("check: nothing needs attention")
@@ -314,16 +323,26 @@ class Bot:
             reply.buttons.append((t(self.lang, "flow_arrived"), "ar:"))
         if report.prices is not None and report.prices.jumps:
             self._offer_jumps(reply, report.prices.jumps)
-        self._broadcast(reply)
+        self._broadcast(run, reply)
 
-    def _broadcast(self, reply: _Reply) -> None:
-        for chat in sorted(self.chats):
+    def _broadcast(self, run: str, reply: _Reply) -> None:
+        """Send ``reply`` to every chat; ``run`` names the job and slot it belongs to.
+
+        If Telegram fails half way the job stays due and runs again after the pause, so the
+        chats already told are kept in the state file and skipped then.
+        """
+        told = self.state.get("told")
+        if not isinstance(told, dict) or told.get("run") != run:
+            told = self.state["told"] = {"run": run, "chats": []}
+        for chat in sorted(self.chats - set(told["chats"])):
             try:
                 self._send(chat, reply)
             except TelegramError as err:
                 if err.retry:
-                    raise  # the job stays due and runs again after the pause
+                    raise
                 log.warning("could not write to chat %s: %s", chat, err)
+            told["chats"].append(chat)
+            self._save()
 
     def _save(self) -> None:
         save_state(self.state, self.ws.state)

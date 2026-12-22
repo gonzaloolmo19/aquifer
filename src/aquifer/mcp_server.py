@@ -7,18 +7,24 @@ of :class:`~aquifer.service.Service`; this module only publishes them.
 Needs the optional extra: ``pip install "aquifer[mcp]"``.
 
 With ``--read-only`` only the reading tools exist: no price update, nothing
-recorded.
+recorded. With ``--ask``, ``confirm`` asks the investor itself, through the agent's
+application (MCP elicitation), instead of trusting the agent to have asked. An
+application that cannot ask, or a session with nobody in it, writes nothing.
 """
 
-from __future__ import annotations
+# No `from __future__ import annotations`: the SDK evaluates the annotations of the tools,
+# and that of `confirm` names a function local to `build_server`.
 
 from collections.abc import Callable
 from functools import wraps
-from typing import Final, ParamSpec, TypeVar
+from typing import Annotated, Final, ParamSpec, TypeVar
 
+from mcp.server.elicitation import AcceptedElicitation, ElicitationResult
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.resolve import Elicit, Resolve
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel, Field
 
 from aquifer.service import (
     PENDING_HOURS,
@@ -71,6 +77,29 @@ transfer_in when the units reach the destination fund, days later.
 Periodic check: call check; if needs_attention is false there is nothing to say.
 """
 
+#: Replaces rule 1 when the server asks the investor itself.
+_ASK_RULE: Final = f"""\
+1. preview_operations and preview_undo only check and return a summary with a token. Tell the
+   investor its warnings, then call confirm(token): the investor is shown the summary and
+   asked directly, so do not ask for a yes as well. If they refuse, nothing is written; do not
+   insist. Tokens last {PENDING_HOURS} hours.
+"""
+
+
+class Approval(BaseModel):  # its docstring and titles would reach the investor's screen
+    approve: bool = Field(title="OK")
+
+
+def _instructions(read_only: bool, ask: bool) -> str:
+    text = INSTRUCTIONS
+    if ask:
+        start, end = text.index("1. Never record"), text.index("2. Units and amounts")
+        text = text[:start] + _ASK_RULE + text[end:]
+    if read_only:
+        text += "\nThis server is read-only: it cannot record anything or update prices.\n"
+    return text
+
+
 _READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 
 
@@ -85,13 +114,18 @@ def _tool_errors(fn: Callable[P, R]) -> Callable[P, R]:
     return wrapper
 
 
-def build_server(service: Service, *, read_only: bool = False) -> MCPServer:
-    """The MCP server publishing ``service``; without writing tools if ``read_only``."""
+def build_server(service: Service, *, read_only: bool = False, ask: bool = False) -> MCPServer:
+    """The MCP server publishing ``service``.
+
+    Args:
+        service: The actions.
+        read_only: Leave out the tools that write.
+        ask: ``confirm`` asks the investor before writing (see the module notes).
+    """
     server: MCPServer = MCPServer(
         name="aquifer",
         title="aquifer portfolio",
-        instructions=INSTRUCTIONS + ("\nThis server is read-only: it cannot record anything "
-                                     "or update prices.\n" if read_only else ""),
+        instructions=_instructions(read_only, ask),
         log_level="WARNING",
     )
 
@@ -190,8 +224,8 @@ def build_server(service: Service, *, read_only: bool = False) -> MCPServer:
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
     @_tool_errors
     def preview_operations(operations: list[OperationInput]) -> PendingWrite:
-        """Check operations the investor executed (buy, sell, transfer_out, transfer_in) and
-        return a summary and a token. Nothing is written: show the summary and its warnings,
+        """Check operations the investor executed (buy, sell, transfer_out, transfer_in, or a
+        split of the units held) and return a summary and a token. Nothing is written: show the summary and its warnings,
         and call confirm(token) only after the investor agrees. Several operations are
         checked in order and written together."""
         return service.preview_operations(operations)
@@ -203,8 +237,27 @@ def build_server(service: Service, *, read_only: bool = False) -> MCPServer:
         agrees. Nothing is written yet."""
         return service.preview_undo()
 
-    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True,
-                                             idempotent_hint=False, open_world_hint=False))
+    writes = ToolAnnotations(read_only_hint=False, destructive_hint=True, idempotent_hint=False,
+                             open_world_hint=False)
+    if ask:
+        @_tool_errors
+        def question(token: str) -> Elicit[Approval]:
+            return Elicit(service.question(token), Approval)
+
+        @server.tool(name="confirm", annotations=writes)
+        @_tool_errors
+        def confirm_asking(
+            token: str, answer: Annotated[ElicitationResult[Approval], Resolve(question)]
+        ) -> WriteResult:
+            """Write a change previewed earlier (operations, an undo, or accepted prices). The
+            investor is shown the change and asked directly; without their yes nothing is
+            written. The previous file is kept as a .bak copy."""
+            if not (isinstance(answer, AcceptedElicitation) and answer.data.approve):
+                raise ToolError("the investor did not approve it: nothing was written")
+            return service.confirm(token)
+        return server
+
+    @server.tool(annotations=writes)
     @_tool_errors
     def confirm(token: str) -> WriteResult:
         """Write a change previewed earlier (operations, an undo, or accepted prices). Call it
@@ -215,6 +268,6 @@ def build_server(service: Service, *, read_only: bool = False) -> MCPServer:
     return server
 
 
-def run(service: Service, *, read_only: bool = False) -> None:
+def run(service: Service, *, read_only: bool = False, ask: bool = False) -> None:
     """Serve over stdio until the agent closes the connection."""
-    build_server(service, read_only=read_only).run("stdio")
+    build_server(service, read_only=read_only, ask=ask).run("stdio")

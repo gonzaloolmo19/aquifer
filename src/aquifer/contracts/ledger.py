@@ -15,7 +15,7 @@ from aquifer.contracts.common import Contract, Isin
 
 __all__ = ["Operation", "OperationKind"]
 
-OperationKind = Literal["buy", "sell", "transfer_out", "transfer_in"]
+OperationKind = Literal["buy", "sell", "transfer_out", "transfer_in", "split"]
 
 
 class Operation(Contract):
@@ -26,16 +26,20 @@ class Operation(Contract):
     ``transfer_in`` when the destination fund is bought. Until the second row
     exists, the amount counts as in transit.
 
+    A ``split`` changes the number of units and nothing else: the total cost and the
+    acquisition dates stay (it is not a disposal).
+
     Attributes:
         date: Date the operation was valued (trade date or NAV date).
-        kind: ``buy``, ``sell``, ``transfer_out`` or ``transfer_in``.
-        isin: The asset bought, sold, redeemed (``transfer_out``) or
-            subscribed (``transfer_in``).
-        units: Units bought, sold, redeemed or received (> 0).
+        kind: ``buy``, ``sell``, ``transfer_out``, ``transfer_in`` or ``split``.
+        isin: The asset bought, sold, redeemed (``transfer_out``),
+            subscribed (``transfer_in``) or split.
+        units: Units bought, sold, redeemed or received (> 0). For ``split``, the new
+            units for each old one: 10 in a 10-for-1 split, 0.1 in a 1-for-10 reverse split.
         amount: EUR. For ``buy``, the total paid including fees, which is the
             acquisition cost. For ``sell``, the net amount received. For
             ``transfer_out``, the redemption value. Optional for
-            ``transfer_in``, where the cost is inherited.
+            ``transfer_in``, where the cost is inherited. Empty for ``split``.
         counterparty: For ``transfer_out``, the destination fund. For
             ``transfer_in``, the source fund. Empty otherwise.
         note: Free text, kept on one line (line breaks become spaces).
@@ -58,7 +62,12 @@ class Operation(Contract):
     @model_validator(mode="after")
     def _fields_match_kind(self) -> Operation:
         transfer = self.kind in ("transfer_out", "transfer_in")
-        if self.kind != "transfer_in" and self.amount is None:
+        if self.kind == "split":
+            if self.amount is not None:
+                raise ValueError("a split has no amount: the total cost does not change")
+            if self.units == 1.0:
+                raise ValueError("a split needs the new units for each old one, e.g. 10")
+        elif self.kind != "transfer_in" and self.amount is None:
             raise ValueError(f"a {self.kind} needs an amount")
         if transfer and self.counterparty is None:
             raise ValueError(f"a {self.kind} needs a counterparty (the other fund)")

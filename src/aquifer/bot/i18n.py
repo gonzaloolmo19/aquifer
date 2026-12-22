@@ -2,17 +2,23 @@
 
 Every message is a format string under the same key in both languages; a test
 checks that the keys and their fields match. Numbers follow each language's
-convention (``1,234.56`` / ``1.234,56``). Details that come from the core, such
-as a validation error, stay in English.
+convention (``1,234.56`` / ``1.234,56``).
+
+The core speaks English; :func:`say` translates its messages (:mod:`aquifer.notices`).
+What has no code stays in English: errors in the format of a file, and what a price
+website or the network answered.
 """
 
 from __future__ import annotations
 
-from typing import Final
+import datetime as dt
+from string import Formatter
+from typing import Any, Final
 
 from aquifer.contracts.config import Language
+from aquifer.notices import Notice
 
-__all__ = ["MESSAGES", "money", "number", "pct", "t", "units"]
+__all__ = ["MESSAGES", "NOTICES_ES", "money", "number", "pct", "say", "t", "units"]
 
 MESSAGES: Final[dict[Language, dict[str, str]]] = {
     "en": {
@@ -61,11 +67,13 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                            "on {date}, going to {other}",
         "op_transfer_in": "🔁 Transfer in: {units} units of {label} received from {other} on "
                           "{date}",
+        "op_split": "✂️ Split of {label} on {date}: {units} new units for each old one",
         "pv_price": "Price per unit: {price} EUR (last known {last} on {date})",
         "pv_price_new": "Price per unit: {price} EUR",
         "pv_position": "{label}: {before} → {after} units",
         "pv_gain": "Realised gain {gain} EUR; estimated extra tax {tax} EUR",
         "pv_warning": "⚠️ {text}",
+        "mcp_question": "{summary}\n\nWrite this to your aquifer data?",
         "confirm": "✅ Record",
         "cancel": "✖️ Cancel",
         "recorded": "✅ Recorded.",
@@ -101,6 +109,7 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "kind_sell": "sell",
         "kind_transfer_out": "transfer out",
         "kind_transfer_in": "transfer in",
+        "kind_split": "split",
         "chat_id": "Your chat id is {chat_id}. Add it to chat_ids in config.toml.",
         "menu_help": "what each command does",
         "menu_status": "weights and whether anything is due",
@@ -183,11 +192,14 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                            "reembolsadas por {amount} € el {date}, hacia {other}",
         "op_transfer_in": "🔁 Entrada de traspaso: {units} participaciones de {label} recibidas "
                           "de {other} el {date}",
+        "op_split": "✂️ Split de {label} el {date}: {units} participaciones nuevas por cada "
+                    "antigua",
         "pv_price": "Precio por participación: {price} € (último conocido {last} el {date})",
         "pv_price_new": "Precio por participación: {price} €",
         "pv_position": "{label}: {before} → {after} participaciones",
         "pv_gain": "Plusvalía realizada {gain} €; impuesto adicional estimado {tax} €",
         "pv_warning": "⚠️ {text}",
+        "mcp_question": "{summary}\n\n¿Guardar esto en tus datos de aquifer?",
         "confirm": "✅ Registrar",
         "cancel": "✖️ Cancelar",
         "recorded": "✅ Registrado.",
@@ -222,6 +234,7 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "kind_sell": "venta",
         "kind_transfer_out": "salida traspaso",
         "kind_transfer_in": "entrada traspaso",
+        "kind_split": "split",
         "chat_id": "Tu chat id es {chat_id}. Añádelo a chat_ids en config.toml.",
         "menu_help": "qué hace cada comando",
         "menu_status": "pesos y si toca hacer algo",
@@ -266,6 +279,82 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                         "traspaso» (también aparece en /estado).",
     },
 }
+
+
+#: Spanish for every message of the core, with the fields of :data:`aquifer.notices.NOTICES`.
+NOTICES_ES: Final[dict[str, str]] = {
+    "in_transit": "{amount:,.2f} € en tránsito de {source} a {target} desde el {date}; cuentan "
+                  "en {target}",
+    "transfer_pending": "el traspaso de {source} a {target} del {date} sigue pendiente después "
+                        "de {days} días: registra la entrada si ya ha llegado",
+    "price_old": "el precio de {isin} es del {date}, {days} días antes del {as_of}",
+    "nothing_held": "aún no hay nada en cartera: registra las posiciones con una compra, o pide "
+                    "una recomendación con un importe para ver las primeras órdenes",
+    "held_not_in_plan": "tienes {isin} ({units:g} participaciones), pero no está en el plan",
+    "target_not_in_plan": "traspaso de {source} a {target}: {target} no está en el plan",
+    "held_without_price": "tienes {isin}, pero no hay ningún precio del {date} o anterior",
+    "etf_transfer": "{kind} del {date} entre {isin} y {other}: un ETF no se puede traspasar sin "
+                    "tributar (art. 94.1.a LIRPF); registra una venta y una compra",
+    "group_transfer": "{kind} del {date} entre {isin} y {other}: el plan los pone en grupos de "
+                      "traspaso distintos («{group}» y «{other_group}»)",
+    "not_settled": "el traspaso de {amount:,.2f} € desde {source} aún no se puede ordenar "
+                   "entero: allí solo hay {settled:,.2f} €, el resto sigue en tránsito",
+    "loss_deferred": "{isin} se vendió con pérdidas el {date}: comprarlo antes de {months} meses "
+                     "aplaza esa pérdida (art. 33.5 LIRPF)",
+    "price_gap": "{price:,.4f} € por participación es un {gap:+.1%} respecto al último precio "
+                 "conocido, {last:,.4f} ({date}): comprueba las participaciones y el importe",
+    "units_gap": "{units:,.4f} participaciones recibidas por {amount:,.2f} € en tránsito: al "
+                 "último precio conocido, {last:,.4f} ({date}), serían unas {expected:,.4f} "
+                 "({gap:+.1%}); comprueba las participaciones",
+    "repeated": "ya hay una operación idéntica en el registro: ¿es una repetición?",
+    "back_dated": "es anterior a la última operación ({date}); el registro se lee por orden de "
+                  "fecha",
+    "until_transfer_in": "el dinero cuenta como en tránsito hasta que registres la entrada del "
+                         "traspaso",
+    "split_price": "el último precio conocido, {last:,.4f} del {date}, es anterior al split: "
+                   "cuenta como {price:,.4f} por participación hasta que haya uno más nuevo",
+    "loss_rule": "una pérdida solo cuenta si no se compran participaciones del mismo activo en "
+                 "los dos meses anteriores o posteriores a la venta (un año en fondos no "
+                 "cotizados; art. 33.5 LIRPF)",
+    "unknown_asset": "no hay ningún activo «{ref}» en el plan; usa uno de estos: {names}",
+    "not_in_plan": "{isin} no está en el plan",
+    "future_date": "la fecha {date} es futura",
+    "log_problem": "el registro ya tiene un problema: {detail}",
+    "more_than_held": "{kind} de {units:g} participaciones de {isin}, pero solo hay {held:g}",
+    "no_transfer_out": "la entrada de un traspaso a {target} desde {source} no tiene una salida "
+                       "anterior entre esos fondos",
+    "split_not_held": "split de {isin} el {date}, pero entonces no había participaciones",
+    "none_in_transit": "no hay ningún traspaso a {target} en tránsito",
+    "several_in_transit": "hay traspasos a {target} desde {names}: indica cuál",
+    "no_known_price": "no se conoce ningún precio de {isin}; actualiza antes los precios",
+    "none_held": "no hay participaciones de {isin}",
+    "sell_not_positive": "el importe de la venta debe ser positivo",
+    "sell_too_many": "vender {units:,.6g} participaciones, pero solo hay {held:,.6g}",
+    "transfer_defers": "un traspaso a otro fondo aplaza este impuesto",
+    "sale_price_old": "el precio es del {date}, de hace {days} días",
+}
+
+
+class _Spanish(Formatter):
+    """``str.format`` with ``1.234,56``, ``+5,0 %`` and ``31/12/2026``."""
+
+    def format_field(self, value: Any, format_spec: str) -> str:
+        if isinstance(value, dt.date):
+            return f"{value:%d/%m/%Y}"
+        text = str(format(value, format_spec))
+        if isinstance(value, (int, float)):
+            text = text.translate(str.maketrans(",.", ".,")).replace("%", " %")
+        return text
+
+
+def say(lang: Language, text: str) -> str:
+    """A message of the core in ``lang``; a text without a code is returned as it is."""
+    if lang == "en" or not isinstance(text, Notice):
+        return text
+    fields = {k: say(lang, v) if isinstance(v, str) else v for k, v in text.fields.items()}
+    if "kind" in fields:
+        fields["kind"] = t(lang, f"kind_{fields['kind']}")
+    return _Spanish().vformat(NOTICES_ES[text.code], (), fields)
 
 
 def t(lang: Language, key: str, **fields: object) -> str:

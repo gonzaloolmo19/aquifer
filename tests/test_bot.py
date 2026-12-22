@@ -469,9 +469,9 @@ def test_errors_and_usage_are_explained(home: Path) -> None:
     assert "mars" in texts[1] and "world" in texts[1]
     assert texts[2] == t("es", "bad_number", text="x")
     assert texts[3].startswith("❌") and TREND not in texts[3]
-    assert "future" in texts[4]
+    assert "es futura" in texts[4]
     assert texts[5] == t("es", "usage_transfer")
-    assert "no transfer to world is in transit" in texts[6]
+    assert "no hay ningún traspaso a world en tránsito" in texts[6]
 
 
 def test_a_transfer_out_then_in(home: Path) -> None:
@@ -719,7 +719,7 @@ def test_a_wrong_figure_is_refused_at_its_step(home: Path) -> None:
     stale_skip = fake.buttons()[0][1]
     fake.message("1 100 2027-01-01")
     bot.poll(0)
-    assert "future" in fake.sent()[-1]["text"] and "1/" in fake.sent()[-1]["text"]
+    assert "es futura" in fake.sent()[-1]["text"] and "1/" in fake.sent()[-1]["text"]
     fake.message("1 200")  # +233 % from the last price: accepted, with a warning later
     bot.poll(0)
     fake.press(stale_skip)  # the skip of step 1, pressed after it was answered
@@ -757,7 +757,7 @@ def test_the_summary_warns_and_a_changed_log_writes_nothing(home: Path) -> None:
     while fake.sent()[-1]["text"][0].isdigit():
         press_labelled(fake, "⏭ Omitir")
         bot.poll(0)
-    assert "⚠️" in fake.sent()[-1]["text"] and "check the units" in fake.sent()[-1]["text"]
+    assert "⚠️" in fake.sent()[-1]["text"] and "comprueba las participaciones" in fake.sent()[-1]["text"]
     with Workspace.locate(home).ledger.open("a") as fh:
         fh.write(f"2026-12-02,buy,{SCV},1,80\n")
     press_labelled(fake, "✅ Registrar todo")
@@ -863,5 +863,5 @@ def test_tax_of_a_sale_in_the_chat(home: Path) -> None:
     assert "Plusvalía: +200,00 €" in texts[0] and "Impuesto adicional estimado: 38,00 €" in texts[0]
     assert texts[1] == texts[2] and "Vender 10 de 25" in texts[1]
     assert texts[3] == t("es", "usage_tax")
-    assert texts[4].startswith("❌") and "only 20 are held" in texts[4]
+    assert texts[4].startswith("❌") and "solo hay 20" in texts[4]
     assert len(load_ledger(Workspace.locate(home).ledger).operations) == 3

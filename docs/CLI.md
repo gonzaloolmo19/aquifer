@@ -54,6 +54,7 @@ aquifer buy scv 12.5 1040     # record what you executed: units, then EUR paid w
 | `sell ASSET UNITS EUR` | Record a sale; EUR received, net of fees. Shows the gain and estimated tax |
 | `transfer out FROM TO UNITS EUR` | A fund was redeemed toward another; the money is in transit |
 | `transfer in TO UNITS` | The destination fund received the units. The source is found by itself; `--from` is needed only if several transfers are in transit |
+| `split ASSET RATIO` | A split: new units for each old one, `10` for 10-for-1 or `0.1` for a 1-for-10 reverse split. The cost and the acquisition dates do not change |
 | `undo` | Remove the last recorded operation (the last row of the file) |
 | `history [-n N]` | The last N operations |
 | `tax ASSET UNITS` / `tax ASSET --eur EUR` | Gain and estimated tax of a sale, without recording it (FIFO, counting what you already realised this year) |
@@ -64,7 +65,7 @@ aquifer buy scv 12.5 1040     # record what you executed: units, then EUR paid w
 | `schema --out DIR` | JSON Schemas of the file formats |
 | `notify recommend\|check` | Run a scheduled task once and send its message to Telegram, or print it with `--stdout` ([`BOT.md`](BOT.md)) |
 | `bot` | The Telegram bot, with its own schedule; `bot setup` finds your chat id ([`BOT.md`](BOT.md)) |
-| `mcp` | The MCP server for agents, over stdio; `--read-only` to forbid writing ([`MCP.md`](MCP.md)) |
+| `mcp` | The MCP server for agents, over stdio; `--read-only` to forbid writing, `--ask` to be asked directly before every write ([`MCP.md`](MCP.md)) |
 | `deploy DIR` | Copy aquifer and the data to an agent's folder, such as one on a NAS share. The data is copied only where the folder has none or an untouched template ([`MCP.md`](MCP.md)) |
 | `setup-hermes` | Inside the container, run by the deployed `install.sh`: connect aquifer to Hermes |
 
@@ -72,7 +73,7 @@ Recording commands accept `--date YYYY-MM-DD` (default today) and `--note TEXT`.
 
 ## Preview and confirmation
 
-`buy`, `sell`, `transfer` and `undo` show what will change and ask before writing:
+`buy`, `sell`, `transfer`, `split` and `undo` show what will change and ask before writing:
 
 ```
 $ aquifer buy scv 12.5 10400

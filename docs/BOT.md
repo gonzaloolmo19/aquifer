@@ -239,5 +239,7 @@ Scheduler ("at log on", restart on failure).
   are ignored, and logged with their chat id.
 - **The bot never trades.** It reads and writes the same three files as the CLI, with the
   same checks, lock and `.bak` copy. It cannot reach your broker.
-- Messages are in your language. Warnings from the core, such as a stale price or a
-  validation error, stay in English ([`KNOWN_ISSUES.md`](KNOWN_ISSUES.md) N15).
+- Messages are in your language. Only errors in the format of a file, and what a price
+  website answered, stay in English.
+- **Splits** are too rare for a command here: record them with `aquifer split`, or through an
+  agent ([`CLI.md`](CLI.md)).

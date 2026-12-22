@@ -136,21 +136,29 @@ in place.
   (x − w*)ᵀ Σ (x − w*). Correlated or volatile assets are treated like any other.
 - **Quantified (2026-12-17):** at most 0.05 bp per year; see R5.
 
-### R11 — Costs, asymmetry and taxes not modelled · Medium · Open
+### R11 — Costs, asymmetry and taxes not modelled · Medium · By design
 - **Problem:**
   - Sale proceeds are not reduced by transaction costs (gross transfer).
   - Buy and sell costs are assumed equal.
   - Capital-gains taxes are ignored. Leland (2000) shows that taxes widen the sell side of the
     band substantially.
+- **Why it stays (2026-12-22):** the engine only sells funds, through transfers, which carry
+  neither fees nor tax in Spain; `transfer_cost` prices their days out of the market. ETFs are
+  never sold by it (R19), and the drift alerts do use the tax of the sale (`docs/TAX.md`).
+  Revisit if the engine ever makes taxable sales.
 
-### R12 — Single-period (myopic) decision · Medium · Open
+### R12 — Single-period (myopic) decision · Medium · By design (measured)
 - **Problem:** `plan_rebalance` is optimal for one decision instant. The continuous-time
   literature is dynamic. In particular, the engine ignores **expected future inflows**: waiting
   for next month's contribution may avoid a sale that the engine executes today.
 - **Quantified (2026-12-17, `docs/RESEARCH.md`):** the benefit of waiting was approximated by
   widening the bands. With contributions of 0.25 to 1 % of wealth per month the best width is
   still 0.7 to 1.2 times the formula, and no width gains more than 0.04 bp per year. A look-ahead
-  rule was not simulated, but there is little left for it to win. Low priority.
+  rule was not simulated, but there is little left for it to win.
+- **Measured (2026-12-22, `research/weekly_check.py`):** the case that remained was the weekly
+  check, which can advise a transfer days before a contribution that would fix the drift for
+  free. Skipping those transfers gains at most 0.005 bp per year, and moving money only with
+  the contribution goes from 0.011 bp better to 0.029 bp worse. Nothing to build.
 
 ### R13 — First-order symmetric bands vs Leland's drift-skewed bands · Low · By design
 - **Problem:** The asymptotic band is symmetric around w*. Leland's exact bands are skewed by
@@ -310,7 +318,7 @@ in place.
   `fixed_cost` (1–5 EUR; see M11 and `docs/RESEARCH.md`). Use about 0 for instant
   same-manager switches (M13).
 
-### R23 — Bands assume unpredictable returns; a trend-following shield is sold early · Medium · Open
+### R23 — Bands assume unpredictable returns; a trend-following shield is sold early · Medium · By design (measured)
 - **Where:** every band (`impulse_band`, Leland) and the transfer decision.
 - **Problem:** The band theory assumes returns that cannot be predicted (a random walk).
   Trend-following returns persist for months, and crises tend to unfold gradually: time-series
@@ -399,10 +407,15 @@ in place.
 ### M1 — Withdrawals (C < 0) unsupported · Medium · Open
 Vanguard's guidance is to take withdrawals from overweight assets. The joint formulation extends
 naturally to C < 0, but validation currently rejects it.
+**Needs a decision first (2026-12-22):** the mathematics is the easy part. With ETFs or funds with
+gains, the sale that best restores the targets and the one that pays least tax differ, and
+only the investor can say how to weigh them. Until then, `aquifer tax` compares the tax of
+selling each asset. It matters when withdrawals begin, not while contributing.
 
-### M2 — `plan_rebalance` requires Σw* = 1; `waterfill` accepts Σw* ≤ 1 · Low · Open
+### M2 — `plan_rebalance` requires Σw* = 1; `waterfill` accepts Σw* ≤ 1 · Low · By design
 The two modules disagree. The internal-transfer feasibility proof needs Σw* = 1. An implicit
 cash target would need an explicit cash pseudo-asset with its own band.
+No user can reach the difference: a plan is only valid if its weights add up to 1.
 
 ### M3 — No minimum trade size, integer shares or fixed fees · Medium · Open (deferred)
 Trades of any size can be emitted, including fractions of a cent (e.g. tiny waterfilling
@@ -455,6 +468,9 @@ noise is not modelled. γ = 3 is an arbitrary default.
     e.g. Spanish pension plans have an annual limit.
   - A traspaso takes several business days. That cost enters only through `transfer_cost`; the
     sequencing of orders is not modelled.
+- **Reviewed (2026-12-22):** a plan only accepts funds and ETFs, which have no such limit, and a
+  transfer advised out of money still in transit already carries a warning (N36). It stays
+  open for whoever adds a capped vehicle.
 
 ### M10 — Report shows the pre-inflow weight next to a post-inflow status · Low · **Fixed**
 `AssetLine.weight` is `W / W_tot`, but `status` is decided on `W / (W_tot + C)`. Example: a
@@ -497,6 +513,8 @@ Unparseable text still raises `ValueError`. Test: `test_numeric_strings_are_stor
 `transfer_cost` is global. In practice a transfer between funds of the same manager can be
 immediate, while one between managers leaves the money out of the market for days. The engine
 cannot prefer the first. Pairs would need the min-cost flow of R19.
+Left open (2026-12-22): a whole day out of the market costs about 0.03 % of the amount moved, and
+with a `fixed_cost` there are few transfers, so the gain does not pay for the complexity.
 
 ### M14 — Only EUR · Low · Open (planned)
 Plans, prices and recommendations reject any currency but EUR (`Currency` in
@@ -508,15 +526,20 @@ quoted in USD.
 - **Prepared:** prices already carry a `currency` column, so adding currencies will not change
   the formats.
 
-### M15 — The operations log has no dividends, splits or fees paid in units · Low · Open
-`Operation` knows only `buy`, `sell`, `transfer_out` and `transfer_in`.
-- **Splits:** a split changes the units without a trade and cannot be recorded. A workaround is
-  a sell and a buy at cost, but that would create a false disposal.
+### M15 — The operations log has no dividends, splits or fees paid in units · Low · **Fixed** (splits)
+`Operation` knew only `buy`, `sell`, `transfer_out` and `transfer_in`.
+- **Splits:** a split changes the units without a trade and could not be recorded. A workaround
+  was a sell and a buy at cost, but that creates a false disposal. Without it, accepting the new
+  price of a 10-for-1 split would make the position look 90 % smaller, and the engine would
+  send new money there.
+  **Fix (2026-12-22):** the `split` operation multiplies the units of every lot and keeps cost
+  and dates. A price stored from before the split is converted. Available in the CLI
+  (`aquifer split`) and through MCP. Tests: `tests/test_splits.py`.
 - **Fees paid in units:** a fee taken by cancelling units cannot be recorded either.
 - **Dividends:** they do not change the units, but they are savings income, so they belong in
   the tax base of `aquifer.tax`.
 
-The typical portfolio of index funds and accumulating ETFs needs none of these.
+Dividends and unit fees stay out: index funds and accumulating ETFs have neither.
 
 ---
 
@@ -538,9 +561,10 @@ w* = [0.1, 0.6, 0.3], W = [8, 58, 34], C = 2 sold 0.629 where 0 suffices. It is 
 joint formulation (transit = max(S, B − c, 0)·V). A regression test compares against the
 sequential policy.
 
-### N4 — Cross-module use of private helpers · Low · Open
-`rebalance.py` imports `_as_vector` and `_validate` from `waterfilling.py`. Move them to a shared
-`_validation.py` module.
+### N4 — Cross-module use of private helpers · Low · **Fixed**
+`rebalance.py` imported `_as_vector` and `_validate` from `waterfilling.py`.
+**Fix (2026-12-22):** both modules use `engine/_validation.py`, which also holds the tolerance
+each of them defined separately.
 
 ### N5 — Tested only on Python 3.14 · Low · **Fixed**
 The spec targets Python ≥ 3.11, but the local venv runs 3.14.
@@ -555,10 +579,12 @@ With the clip turned off (`clip_max_ratio = ∞`), `∞ · w*` gave NaN for w* =
 caught by `filterwarnings = error` in `test_zero_target_asset_is_fully_liquidated`. An infinite
 ratio now means "no ceiling" explicitly.
 
-### N8 — Test suite aborts when unrelated pytest plugins are installed · Low · Open
+### N8 — Test suite aborts when unrelated pytest plugins are installed · Low · **Fixed**
 `filterwarnings = ["error"]` also turns plugin warnings into errors. With a system-wide pytest
-that has an old `pytest-asyncio`, the run stops before collecting any test. The project venv is
+that has `pytest-asyncio`, the run stopped before collecting any test. The project venv was
 not affected.
+**Fix (2026-12-22):** the notices plugins give about themselves (`PytestDeprecationWarning`) are
+shown, not raised. Every other warning is still a failure. Checked with `pytest-asyncio` 1.5.
 
 ### N10 — Price sources are unofficial and may break · Medium · Open (accepted)
 - **Where:** `aquifer.sources` (`ft`, `justetf`, `yahoo`).
@@ -572,7 +598,9 @@ not affected.
   - Each source is one small module and can be replaced alone. Paid APIs, such as EODHD
     or Twelve Data, are the alternative.
 - **Not done:** the same ETF is not compared across two sources, which would catch a wrong
-  listing. The 15 % jump check covers the gross cases.
+  listing. The 15 % jump check covers the gross cases. Reviewed on 2026-12-22 and left so: two
+  unofficial sources also disagree for harmless reasons (exchange, time of the last trade), so
+  the comparison would add requests and false alarms.
 
 ### N11 — ETF prices may be intraday; fund NAVs lag a day · Low · By design
 justETF and the FT give the latest trade of the session, which may still be open. A fund's
@@ -595,16 +623,20 @@ likely than a real move of that size.
 
 ### N14 — The ledger lock is untested on Windows · Low · Open
 `aquifer.io` locks `ledger.csv.lock` with `fcntl` on Linux and macOS, and with `msvcrt` on
-Windows. Only the POSIX path runs in the test suite, as in N5.
+Windows. Only the POSIX path runs in the test suite, as in N5. **To close:** a Windows job in
+the CI workflow; it cannot be checked from Linux.
 
-### N15 — Core warnings stay in English in a Spanish bot · Low · Open
+### N15 — Core warnings stay in English in a Spanish bot · Low · **Fixed**
 - **Where:** `aquifer.bot.render`.
 - **Problem:** The bot's own texts are in English or Spanish. Texts produced by the core are
   plain English strings: data warnings (stale price, money in transit), the preview's
-  warnings, validation errors and price-source errors. A Spanish message can therefore mix
+  warnings, validation errors and price-source errors. A Spanish message could therefore mix
   both languages.
-- **Fix, if needed:** give those warnings a code and fields, as the bot's catalog does, and
-  translate them in `aquifer.bot.i18n`.
+- **Fix (2026-12-22):** the core's messages are `Notice` objects (`aquifer.notices`): the
+  English string, plus a code and fields that `aquifer.bot.i18n.say` translates. The CLI, the
+  JSON formats and the MCP tools still read English. Tests: `tests/test_notices.py`.
+- **Left in English:** errors in the format of a file, and what a price website or the network
+  answered.
 
 ### N16 — Telegram sees the bot's messages · Low · By design
 Bot chats are not end-to-end encrypted, so Telegram's servers see weights, amounts and fund
@@ -621,9 +653,10 @@ nothing is lost. Threads would add locking for little gain at this scale.
 also across containers that mount the same folder. Over SMB or NFS, a lock taken on one
 machine may be invisible to another, so two writers on different machines could interleave.
 The digest check before every write still catches a log changed since the preview, which
-leaves only a race of milliseconds. Avoid writing from two machines at once.
+leaves only a race of milliseconds. Avoid writing from two machines at once. It stays open
+because nothing portable fixes it: it depends on the server and on how the share is mounted.
 
-### N21 — A preview token does not prove the investor agreed · Medium · Open (mitigated)
+### N21 — A preview token does not prove the investor agreed · Medium · **Fixed** (opt-in)
 - **Where:** `aquifer.service`, `aquifer.mcp_server`.
 - **Problem:** Through MCP, the agent itself calls `confirm(token)`. The server instructions
   require showing the preview and waiting for a yes, but a careless or manipulated agent can
@@ -634,6 +667,12 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
   - `--read-only` removes every write.
   - In Hermes, `confirm` can sit alone behind a `trust: untrusted` server entry, so each
     call needs the investor's approval (`docs/MCP.md`).
+- **Fix (2026-12-22):** with `aquifer mcp --ask`, `confirm` asks the investor through the
+  agent's application (MCP elicitation) and writes only after a yes. If the application cannot
+  ask, or nobody is there, nothing is written. Tested over both versions of the protocol.
+- **Why it is not the default:** not every application can ask, and there `confirm` would
+  always fail. The Hermes documentation says it can (checked 2026-12-22), but this has not
+  been tried on a real one.
 
 ### N22 — An agent with its own file tools can bypass the MCP server · Medium · Open (mitigated)
 - **Problem:** Some agents, Hermes among them, have terminal and file tools besides MCP. If
@@ -661,6 +700,9 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
 - **Partly checked (2026-12-20):** `scripts/hermes-install.sh` ran on the investor's
   Hermes in Docker. Hermes then reported the `aquifer-week` and `aquifer-month` jobs as
   scheduled. The installation output itself has not been reviewed yet.
+- **Checked against the documentation (2026-12-22):** the `hermes cron create` flags, the
+  folder of the scripts, silence when a script prints nothing, an alert when it fails, and
+  `hermes mcp test` all match what aquifer does. `hermes cron list` was not looked up.
 - **To close:** review that output and adjust.
 
 ### N24 — A proposal could not replace the template plan · Medium · Fixed
@@ -777,9 +819,11 @@ know about settlement.
 - **Fix (2026-12-22):** a recommendation or a purchase inside the window carries a warning.
   The tax figures still ignore the rule, and purchases **before** the sale are not checked.
 
-### N38 — With several chats, an outage can repeat a scheduled message · Low · Open
-`Bot._broadcast` writes to one chat after another. If Telegram fails half way, the task stays
-due and the first chats get the message again. Harmless with one chat.
+### N38 — With several chats, an outage can repeat a scheduled message · Low · **Fixed**
+`Bot._broadcast` writes to one chat after another. If Telegram failed half way, the task stayed
+due and the first chats got the message again, on every retry. Harmless with one chat.
+**Fix (2026-12-22):** `bot_state.json` keeps the chats already told until the task is done, so
+only the others get it later, also after a restart.
 
 ### N19 — A guided recording in progress is lost on restart · Low · By design
 The bot keeps the offers of orders in `bot_state.json`, so the *I've executed these* button

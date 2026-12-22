@@ -16,7 +16,8 @@ import pytest
 
 pytest.importorskip("mcp")
 
-from mcp import Client, StdioServerParameters  # noqa: E402
+from mcp import Client, MCPError, StdioServerParameters  # noqa: E402
+from mcp.types import ElicitResult  # noqa: E402
 
 from aquifer.mcp_server import INSTRUCTIONS, build_server  # noqa: E402
 from aquifer.workspace import Workspace  # noqa: E402
@@ -141,3 +142,77 @@ def test_read_only_check_plan_saves_nothing(home: Path) -> None:
     review = run(home, body, read_only=True)
     assert review.structured_content["proposal_file"] is None
     assert not (home / "plan.proposed.toml").exists()
+
+
+# ------------------------------------------------------------------ --ask (KNOWN_ISSUES N21)
+
+
+def ask_run(home: Path, reply: ElicitResult | None, mode: str) -> tuple[Any, list[str], int]:
+    """Preview a purchase and confirm it; ``reply`` is what the person answers."""
+    svc = Service(Workspace.locate(home), Clock(), Web(STEADY), pause=0.0, lang="es")
+    server = build_server(svc, ask=True)
+    asked: list[str] = []
+
+    async def person(context: Any, params: Any) -> ElicitResult:
+        asked.append(params.message)
+        assert reply is not None
+        return reply
+
+    async def main() -> Any:
+        client = Client(server, mode=mode,
+                        elicitation_callback=person if reply is not None else None)
+        async with client:
+            pending = await client.call_tool("preview_operations", {"operations": [
+                {"kind": "buy", "asset": "world", "units": 4.9, "amount": 300}]})
+            token = pending.structured_content["token"]
+            assert "asked directly" in (client.instructions or "")
+            assert "Show the summary" not in (client.instructions or "")
+            try:
+                return await client.call_tool("confirm", {"token": token})
+            except MCPError as err:
+                return err
+
+    return anyio.run(main), asked, ops(home)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+def test_confirm_asks_the_person_and_writes_after_their_yes(home: Path, mode: str) -> None:
+    done, asked, count = ask_run(home, ElicitResult(action="accept", content={"approve": True}),
+                                 mode)
+    assert not done.is_error and count == 5
+    (question,) = asked
+    assert "Compra de 4,9 participaciones de world por 300,00 €" in question
+    assert "¿Guardar esto" in question
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+@pytest.mark.parametrize("reply", [
+    ElicitResult(action="accept", content={"approve": False}),
+    ElicitResult(action="decline"),
+    ElicitResult(action="cancel"),
+])
+def test_without_a_yes_nothing_is_written(home: Path, reply: ElicitResult, mode: str) -> None:
+    done, asked, count = ask_run(home, reply, mode)
+    assert done.is_error and "did not approve" in done.content[0].text
+    assert len(asked) == 1 and count == 4
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+def test_an_application_that_cannot_ask_writes_nothing(home: Path, mode: str) -> None:
+    done, _, count = ask_run(home, None, mode)
+    assert isinstance(done, MCPError) or done.is_error
+    assert count == 4
+
+
+def test_the_question_needs_a_valid_token(home: Path) -> None:
+    async def body(client: Client) -> Any:
+        return await client.call_tool("confirm", {"token": "nope"})
+
+    svc = Service(Workspace.locate(home), Clock(), Web(STEADY), pause=0.0)
+
+    async def main() -> Any:
+        async with Client(build_server(svc, ask=True)) as client:
+            return await body(client)
+
+    bad = anyio.run(main)
+    assert bad.is_error and "preview the change again" in bad.content[0].text

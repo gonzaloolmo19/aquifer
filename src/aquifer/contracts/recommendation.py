@@ -13,6 +13,7 @@ from pydantic import Field
 
 from aquifer.contracts.common import Contract, Currency, Isin
 from aquifer.contracts.plan import AssetKind
+from aquifer.notices import NoticeText
 
 __all__ = ["AssetStatus", "DriftAlert", "OrderAdvice", "Recommendation", "TaxableSale"]
 
@@ -146,6 +147,6 @@ class Recommendation(Contract):
     has_transfers: bool
     unresolved: tuple[Isin, ...]
     realized_gain_ytd: float
-    warnings: tuple[str, ...] = ()
+    warnings: tuple[NoticeText, ...] = ()
     drift_alerts: tuple[DriftAlert, ...] = ()
     inputs_digest: str | None = None
