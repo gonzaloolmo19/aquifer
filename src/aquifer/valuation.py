@@ -26,9 +26,10 @@ from typing import Final
 from aquifer.contracts.ledger import Operation
 from aquifer.contracts.plan import AssetSpec, Plan
 from aquifer.contracts.prices import PriceQuote
+from aquifer.engine.rebalance import CollapsedBandError
 from aquifer.holdings import Holdings, Split
 from aquifer.notices import notice
-from aquifer.portfolio import Portfolio
+from aquifer.portfolio import Portfolio, RebalanceReport
 
 __all__ = [
     "AssetValuation",
@@ -37,6 +38,7 @@ __all__ = [
     "ValuationError",
     "check_operations",
     "latest_prices",
+    "rebalance",
     "value",
 ]
 
@@ -222,3 +224,17 @@ def value(
     if problems:
         raise ValuationError(problems)
     return Valuation(as_of, tuple(assets), tuple(warnings))
+
+
+def rebalance(plan: Plan, portfolio: Portfolio, cash_inflow: float) -> RebalanceReport:
+    """The engine's decision under the policy of ``plan``.
+
+    Raises:
+        ValuationError: An asset costs nothing to trade, so it has no band (KNOWN_ISSUES M11).
+    """
+    try:
+        return portfolio.rebalance(cash_inflow, plan.policy.to_config())
+    except CollapsedBandError as err:
+        # ``fixed_cost`` works for every asset. ``transfer_cost`` does not: a fund that no other
+        # fund can exchange with has no transfers (KNOWN_ISSUES N41).
+        raise ValuationError([notice("no_trading_cost", assets=", ".join(err.labels))]) from None

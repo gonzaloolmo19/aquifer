@@ -9,6 +9,8 @@ from __future__ import annotations
 import datetime as dt
 import http.client
 import math
+import subprocess
+import sys
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -396,3 +398,80 @@ def test_an_outage_half_way_does_not_repeat_the_message_to_the_first_chat(home: 
     later.tick()
     assert [m["chat_id"] for m in fake2.sent()] == [other]
     assert "told" not in later.state
+
+
+# ------------------------------------------------------- errors a new user meets (N41, N42)
+
+LONE_FUND = f"""\
+schema_version = 1
+[[assets]]
+isin = "{WORLD}"
+name = "World fund"
+alias = "world"
+kind = "fund"
+target_weight = 0.8
+[[assets]]
+isin = "{SCV}"
+name = "ETF"
+kind = "etf"
+target_weight = 0.2
+cost = 0.0005
+"""
+
+
+def test_a_single_fund_without_costs_is_told_the_setting_that_works(home: Path) -> None:
+    ws = Workspace.locate(home)
+    ws.plan.write_text(LONE_FUND)
+    ws.ledger.write_text(f"date,kind,isin,units,amount\n2025-01-10,buy,{WORLD},10,500\n")
+    bot, fake, _ = make_bot(home, FRIDAY)
+    fake.message("/recomendar 500")
+    bot.poll(0)
+    assert "operar con world no cuesta nada" in fake.texts()[0]
+    assert "fixed_cost = 2.0" in fake.texts()[0]
+    # Doing what it says is enough; the other cost, which the engine also names, is not.
+    ws.plan.write_text(LONE_FUND.replace("[[assets]]", "[policy]\ntransfer_cost = 0.0008\n"
+                                         "[[assets]]", 1))
+    assert main(["recommend", "500", "--home", str(home)]) == 2
+    ws.plan.write_text(LONE_FUND.replace("[[assets]]", "[policy]\nfixed_cost = 2.0\n"
+                                         "[[assets]]", 1))
+    assert main(["recommend", "500", "--home", str(home)]) == 0
+
+
+def test_a_template_plan_says_what_is_missing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    init_workspace(tmp_path)
+    assert main(["status", "--home", str(tmp_path)]) == 2
+    err = capsys.readouterr().err
+    assert "plan.toml has no assets yet" in err and "Field required" not in err
+
+
+# ------------------------------------------------------------- several writers at once (N14)
+
+WRITER = """
+import datetime as dt, sys
+from pathlib import Path
+from aquifer.contracts.ledger import Operation
+from aquifer.io import append_operations
+log, who = Path(sys.argv[1]), int(sys.argv[2])
+sys.stdin.readline()  # everyone starts at the same time
+for n in range(8):
+    append_operations([Operation(date=dt.date(2026, 1, 1 + n), kind="buy", isin="ZZ0000000016",
+                                 units=who * 100.0 + n + 1.0, amount=1.0)], log)
+"""
+
+
+def test_operations_written_at_the_same_time_are_all_kept(tmp_path: Path) -> None:
+    """The lock on the log, with real processes. It has one implementation per system."""
+    log = tmp_path / "ledger.csv"
+    writers = [subprocess.Popen([sys.executable, "-c", WRITER, str(log), str(who)],
+                                stdin=subprocess.PIPE) for who in range(4)]
+    for w in writers:
+        assert w.stdin is not None
+        w.stdin.write(b"go\n")
+        w.stdin.flush()
+    for w in writers:
+        w.communicate(timeout=120)
+        assert w.returncode == 0
+    units = sorted(op.units for op in load_ledger(log).operations)
+    assert units == [who * 100.0 + n + 1.0 for who in range(4) for n in range(8)]

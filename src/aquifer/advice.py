@@ -30,6 +30,7 @@ from aquifer.valuation import (
     Valuation,
     ValuationError,
     check_operations,
+    rebalance,
     value,
 )
 
@@ -99,7 +100,6 @@ def recommend(
         LedgerError: The log is inconsistent (selling more than held, ...).
         ValuationError: The data cannot be valued (missing price, ...).
         EmptyPortfolioError: Nothing is held and there is no new cash.
-        CollapsedBandError: An asset has no cost at all (see the plan's policy).
     """
     if cash_inflow is None:
         cash_inflow = plan.contribution.amount if plan.contribution is not None else 0.0
@@ -110,7 +110,7 @@ def recommend(
     valuation = value(plan, holdings, prices, as_of)
     if valuation.total <= 0.0 and cash_inflow == 0.0:
         raise EmptyPortfolioError
-    report = valuation.portfolio(plan).rebalance(cash_inflow, plan.policy.to_config())
+    report = rebalance(plan, valuation.portfolio(plan), cash_inflow)
     advised = _in_cents(report.orders, cash_inflow)
 
     names = {spec.isin: spec.name for spec in plan.assets}

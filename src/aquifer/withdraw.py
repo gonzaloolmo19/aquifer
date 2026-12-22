@@ -57,6 +57,7 @@ from aquifer.holdings import Holdings, replay
 from aquifer.notices import Notice, notice
 from aquifer.tax import LOSS_WINDOW_MONTHS, incremental_tax, months_later, savings_tax
 from aquifer.valuation import Valuation, ValuationError, check_operations, value
+from aquifer.valuation import rebalance as engine_rebalance
 
 __all__ = ["DEFAULT_YEARS", "Assumptions", "withdraw"]
 
@@ -411,7 +412,7 @@ def _describe(
     total = math.fsum(left.values())
     after: tuple[CashTransfer, ...] = ()
     if rebalance and total > 1.0:
-        report = plan.to_portfolio(left).rebalance(0.0, plan.policy.to_config())
+        report = engine_rebalance(plan, plan.to_portfolio(left), 0.0)
         after = tuple(_transfer(plan, o.source, o.target, o.amount)
                       for o in report.transfers if o.source is not None and o.amount >= SMALLEST_TRANSFER)
         left = {line.id: line.final_value for line in report.lines}

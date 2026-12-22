@@ -73,6 +73,12 @@ NOTICES: Final[dict[str, str]] = {
                     "be sold leaves {most:,.2f}",
     "sell_too_many": "selling {units:,.6g} units, but only {held:,.6g} are held",
     "transfer_defers": "moving to another fund with a transfer (traspaso) defers this tax",
+    # the plan
+    "no_assets": "{file} has no assets yet: add your funds and ETFs to it, as in "
+                 "examples/plan.toml",
+    "no_trading_cost": "trading {assets} costs nothing in the plan, so any deviation, however "
+                       "small, would ask for a trade. Add a small fixed cost to plan.toml: "
+                       "fixed_cost = 2.0 under [policy]",
     "sale_price_old": "the price is from {date}, {days} days ago",
 }
 

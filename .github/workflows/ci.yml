@@ -25,3 +25,19 @@ jobs:
       - run: pip install -e ".[mcp,dev]"
       - run: pytest -q
       - run: mypy --strict src
+
+  # The lock on the operations log is a different piece of code on Windows (N14).
+  windows:
+    runs-on: windows-latest
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          allow-prereleases: true
+          cache: pip
+      - run: pip install -e ".[mcp,dev]"
+      # test_deploy.py runs the shell scripts of the Hermes installation.
+      - run: pytest -q --ignore=tests/test_deploy.py
