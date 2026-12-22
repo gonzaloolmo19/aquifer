@@ -60,6 +60,7 @@ from aquifer.bot.render import (
     render_status,
     render_step,
     render_tax,
+    render_withdrawal,
 )
 from aquifer.bot.telegram import Button, Telegram, TelegramError
 from aquifer.contracts.config import Config, Job, Language
@@ -85,6 +86,7 @@ from aquifer.schedule import due_jobs
 from aquifer.sources import Getter, update_prices, with_jumps_accepted
 from aquifer.tasks import run_task
 from aquifer.valuation import EmptyPortfolioError, ValuationError
+from aquifer.withdraw import Assumptions, withdraw
 from aquifer.workspace import Workspace
 
 __all__ = [
@@ -112,7 +114,8 @@ POLL_SECONDS: Final = 30
 FETCH_PAUSE: Final = 1.0
 
 Command = Literal[
-    "help", "status", "recommend", "fetch", "buy", "sell", "transfer", "undo", "history", "tax"
+    "help", "status", "recommend", "fetch", "buy", "sell", "transfer", "undo", "history", "tax",
+    "withdraw",
 ]
 
 #: Every accepted command name, English and Spanish, and what it does.
@@ -127,14 +130,15 @@ COMMANDS: Final[dict[str, Command]] = {
     "undo": "undo", "deshacer": "undo",
     "history": "history", "historial": "history",
     "tax": "tax", "impuestos": "tax",
+    "withdraw": "withdraw", "retirar": "withdraw",
 }
 
 #: The menu shown by the Telegram client, per language.
 MENU: Final[dict[Language, tuple[str, ...]]] = {
     "en": ("status", "recommend", "fetch", "buy", "sell", "transfer", "undo", "history", "tax",
-           "help"),
+           "withdraw", "help"),
     "es": ("estado", "recomendar", "precios", "compra", "venta", "traspaso", "deshacer",
-           "historial", "impuestos", "ayuda"),
+           "historial", "impuestos", "retirar", "ayuda"),
 }
 
 _OUT: Final = {"out", "salida"}
@@ -444,6 +448,8 @@ class Bot:
             return self._undo(chat)
         if what == "tax":
             return self._tax(args)
+        if what == "withdraw":
+            return self._withdraw(args)
         return self._record(chat, self._operation(what, args))
 
     def _tax(self, args: list[str]) -> _Reply:
@@ -459,6 +465,22 @@ class Bot:
         sim = simulate_sale(plan, ops, prices, words[0], self._today(),
                             units=None if in_eur else value, amount=value if in_eur else None)
         return _Reply(render_tax(self.lang, plan, sim))
+
+    def _withdraw(self, args: list[str]) -> _Reply:
+        """``/withdraw 5000`` or ``/withdraw 5000 10`` (years the rest stays invested)."""
+        words = [w.rstrip("€") for w in args if w.lower() not in ("€", "eur", "euros")]
+        if len(words) not in (1, 2):
+            raise _Usage("usage_withdraw")
+        amount = self._euros(words[0])
+        later = Assumptions(self._amount(words[1])) if len(words) == 2 else Assumptions()
+        plan = load_plan(self.ws.plan)
+        ledger = load_ledger(self.ws.ledger)
+        prices = load_prices(self.ws.prices) if self.ws.prices.exists() else ()
+        try:
+            advice = withdraw(plan, ledger.operations, prices, amount, self._today(), later)
+        except LedgerError as err:
+            raise ledger.locate(err) from None
+        return _Reply(render_withdrawal(self.lang, plan, advice))
 
     def _plan_or_none(self) -> Plan | None:
         try:

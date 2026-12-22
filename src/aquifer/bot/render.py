@@ -16,6 +16,7 @@ from aquifer.contracts.config import Language
 from aquifer.contracts.ledger import Operation
 from aquifer.contracts.plan import Plan
 from aquifer.contracts.recommendation import Recommendation
+from aquifer.contracts.withdrawal import Withdrawal, WithdrawalPlan
 from aquifer.sources import PriceUpdate
 from aquifer.tasks import Report
 
@@ -30,6 +31,7 @@ __all__ = [
     "render_status",
     "render_step",
     "render_tax",
+    "render_withdrawal",
 ]
 
 _MARK = {"ok": "🟢", "breached_high": "🔺", "breached_low": "🔻"}
@@ -240,4 +242,49 @@ def render_tax(lang: Language, plan: Plan, sim: SaleSimulation) -> str:
               prior=money(lang, sim.prior_gain, signed=True), tax=money(lang, sim.tax),
               rate=pct(lang, sim.effective_rate))]
     rows.extend(f"⚠️ {plan.named(say(lang, n))}" for n in sim.notes)
+    return "\n".join(rows)
+
+
+def _steps(lang: Language, plan: Plan, way: WithdrawalPlan) -> list[str]:
+    """The orders of one way to raise cash, numbered in the order they must be placed."""
+    rows: list[str] = []
+    for key, moves in (("wd_first", way.before), ("wd_after", way.after)):
+        if key == "wd_after":
+            rows.extend(t(lang, "wd_sell", n=len(way.before) + n, amount=money(lang, s.amount),
+                          label=plan.label(s.isin), units=units(lang, round(s.units, 4)),
+                          gain=money(lang, s.gain, signed=True))
+                        for n, s in enumerate(way.sales, 1))
+        rows.extend([t(lang, key, n=len(rows) + n, amount=money(lang, m.amount),
+                       source=plan.label(m.source), target=plan.label(m.target))
+                     for n, m in enumerate(moves, 1)])
+    return rows
+
+
+def render_withdrawal(lang: Language, plan: Plan, w: Withdrawal) -> str:
+    """What to sell to raise cash, why it beats simpler rules, and what waiting would save."""
+    best = w.best
+    rows = [t(lang, "wd_head", amount=money(lang, w.amount), date=_date(lang, w.as_of))]
+    rows.extend(_steps(lang, plan, best))
+    rows.append("")
+    rows.append(t(lang, "wd_tax", tax=money(lang, best.tax), gain=money(lang, best.gain)))
+    key = ("wd_arrives" if best.set_aside >= 0.01 else
+           "wd_refund" if best.set_aside <= -0.01 else "wd_arrives_all")
+    rows.append(t(lang, key, arrives=money(lang, best.arrives),
+                  aside=money(lang, abs(best.set_aside))))
+    others = [t(lang, "wd_other", rule=t(lang, f"wd_rule_{rule}"), tax=money(lang, other.tax),
+                cost=money(lang, other.cost - best.cost))
+              for rule, other in w.alternatives.items() if other.cost - best.cost >= 1.0]
+    if others:
+        rows.extend(["", t(lang, "wd_compared"), *others])
+    if w.patient is not None:
+        rows.extend(["", t(lang, "wd_patient", saving=money(lang, best.cost - w.patient.cost),
+                           tax=money(lang, w.patient.tax)), *_steps(lang, plan, w.patient)])
+    if w.next_year_saving > 0.0:
+        rows.extend(["", t(lang, "wd_january", share=pct(lang, w.next_year_share),
+                           saving=money(lang, w.next_year_saving))])
+    rows.append("")
+    if plan.contribution is not None:
+        rows.append(t(lang, "wd_contribution"))
+    rows.append(t(lang, "wd_assumes", years=number(lang, w.years, 0)))
+    rows.extend(f"⚠️ {plan.named(say(lang, n))}" for n in w.warnings)
     return "\n".join(rows)

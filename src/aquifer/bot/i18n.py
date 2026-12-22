@@ -104,6 +104,7 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                 "/undo – remove the last operation\n"
                 "/history – last operations\n"
                 "/tax ASSET UNITS|EUR – tax of a sale, without recording it\n"
+                "/withdraw EUR [YEARS] – what to sell to raise cash\n"
                 "Assets: {assets}",
         "kind_buy": "buy",
         "kind_sell": "sell",
@@ -126,6 +127,34 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                       "{proceeds} EUR\nCost of those units, oldest first: {cost} EUR\n"
                       "Gain: {gain} EUR (already realised this year: {prior})\n"
                       "Estimated extra tax: {tax} EUR ({rate} of the sale)",
+        # raising cash
+        "wd_head": "💶 To have {amount} EUR free of tax · {date}",
+        "wd_transfer": "{n}. Transfer {amount} EUR: {source} → {target}",
+        "wd_first": "{n}. Transfer {amount} EUR first: {source} → {target}. Wait until the units "
+                    "arrive before the next step.",
+        "wd_sell": "{n}. Sell {amount} EUR of {label} (~{units} units; gain {gain} EUR)",
+        "wd_after": "{n}. Once sold, not before: transfer {amount} EUR, {source} → {target}",
+        "wd_tax": "Tax: {tax} EUR on a gain of {gain} EUR.",
+        "wd_arrives": "{arrives} EUR reach your account; keep {aside} EUR of them for your tax "
+                      "return.",
+        "wd_arrives_all": "{arrives} EUR reach your account; nothing left to pay.",
+        "wd_refund": "{arrives} EUR reach your account; about {aside} EUR come back with your tax "
+                     "return.",
+        "wd_compared": "Compared with this:",
+        "wd_other": "· {rule}: {tax} EUR of tax now; {cost} EUR worse in the long run",
+        "wd_rule_lowest_gain": "only looking at the tax",
+        "wd_rule_to_target": "selling what is above target",
+        "wd_rule_proportional": "selling a bit of everything",
+        "wd_patient": "⏳ If you can wait about two weeks, this is {saving} EUR better in the long "
+                      "run (tax now: {tax} EUR):",
+        "wd_january": "📆 Selling about {share} of it from 1 January on, instead of this year, "
+                      "would save about {saving} EUR of tax.",
+        "wd_contribution": "Not invested this month's contribution yet? Keep it and ask for less: "
+                           "money not invested pays no tax.",
+        "wd_assumes": "Assumes the rest stays invested {years} years. An estimate, not tax "
+                      "advice.",
+        "usage_withdraw": "Usage: /withdraw EUR [YEARS]",
+        "menu_withdraw": "what to sell to raise cash",
         # guided recording
         "flow_executed": "✅ I've executed these",
         "flow_arrived": "📥 A transfer arrived",
@@ -229,6 +258,7 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                 "/deshacer – elimina la última operación\n"
                 "/historial – últimas operaciones\n"
                 "/impuestos ACTIVO PARTICIPACIONES|EUROS – impuestos de una venta\n"
+                "/retirar EUROS [AÑOS] – qué vender para sacar dinero\n"
                 "Activos: {assets}",
         "kind_buy": "compra",
         "kind_sell": "venta",
@@ -251,6 +281,34 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
                       "({date}): {proceeds} €\nCoste de esas participaciones, las más antiguas "
                       "primero: {cost} €\nPlusvalía: {gain} € (ya realizada este año: {prior})\n"
                       "Impuesto adicional estimado: {tax} € ({rate} de la venta)",
+        "wd_head": "💶 Para tener {amount} € libres de impuestos · {date}",
+        "wd_transfer": "{n}. Traspasa {amount} €: {source} → {target}",
+        "wd_first": "{n}. Antes, traspasa {amount} €: {source} → {target}. Espera a que lleguen "
+                    "las participaciones para seguir.",
+        "wd_sell": "{n}. Vende {amount} € de {label} (~{units} participaciones; ganancia {gain} €)",
+        "wd_after": "{n}. Cuando se haya vendido, no antes: traspasa {amount} €, {source} → "
+                    "{target}",
+        "wd_tax": "Impuestos: {tax} € por una ganancia de {gain} €.",
+        "wd_arrives": "Llegan a tu cuenta {arrives} €; guarda {aside} € para la declaración de la "
+                      "renta.",
+        "wd_arrives_all": "Llegan a tu cuenta {arrives} €; no queda nada por pagar.",
+        "wd_refund": "Llegan a tu cuenta {arrives} €; unos {aside} € te vuelven con la "
+                     "declaración de la renta.",
+        "wd_compared": "Comparado con esto:",
+        "wd_other": "· {rule}: {tax} € de impuestos ahora; {cost} € peor a largo plazo",
+        "wd_rule_lowest_gain": "mirar solo los impuestos",
+        "wd_rule_to_target": "vender lo que sobra",
+        "wd_rule_proportional": "vender un poco de todo",
+        "wd_patient": "⏳ Si puedes esperar unas dos semanas, esto es {saving} € mejor a largo "
+                      "plazo (impuestos ahora: {tax} €):",
+        "wd_january": "📆 Vender en torno al {share} a partir del 1 de enero, en vez de este año, "
+                      "ahorraría unos {saving} € de impuestos.",
+        "wd_contribution": "¿Aún no has invertido la aportación de este mes? Guárdala y pide "
+                           "menos: el dinero sin invertir no paga impuestos.",
+        "wd_assumes": "Supone que el resto sigue invertido {years} años. Es una estimación, no "
+                      "asesoramiento fiscal.",
+        "usage_withdraw": "Uso: /retirar EUROS [AÑOS]",
+        "menu_withdraw": "qué vender para sacar dinero",
         "flow_executed": "✅ Ya lo he ejecutado",
         "flow_arrived": "📥 Ha llegado un traspaso",
         "flow_skip": "⏭ Omitir",
@@ -316,6 +374,8 @@ NOTICES_ES: Final[dict[str, str]] = {
     "loss_rule": "una pérdida solo cuenta si no se compran participaciones del mismo activo en "
                  "los dos meses anteriores o posteriores a la venta (un año en fondos no "
                  "cotizados; art. 33.5 LIRPF)",
+    "loss_refill": "{isin} se vende con pérdidas: el traspaso que lo rellena, o una aportación, "
+                   "puede aplazar esa pérdida, y entonces se pagaría más",
     "unknown_asset": "no hay ningún activo «{ref}» en el plan; usa uno de estos: {names}",
     "not_in_plan": "{isin} no está en el plan",
     "future_date": "la fecha {date} es futura",
@@ -329,6 +389,9 @@ NOTICES_ES: Final[dict[str, str]] = {
     "no_known_price": "no se conoce ningún precio de {isin}; actualiza antes los precios",
     "none_held": "no hay participaciones de {isin}",
     "sell_not_positive": "el importe de la venta debe ser positivo",
+    "bad_years": "los años deben ser un número, 0 o más",
+    "cannot_raise": "no se pueden obtener {amount:,.2f} € después de impuestos: vendiendo todo lo "
+                    "que se puede vender quedan {most:,.2f}",
     "sell_too_many": "vender {units:,.6g} participaciones, pero solo hay {held:,.6g}",
     "transfer_defers": "un traspaso a otro fondo aplaza este impuesto",
     "sale_price_old": "el precio es del {date}, de hace {days} días",

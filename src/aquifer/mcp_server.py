@@ -40,6 +40,7 @@ from aquifer.service import (
     SaleEstimate,
     Service,
     ServiceError,
+    WithdrawalAdvice,
     WriteResult,
 )
 
@@ -60,7 +61,8 @@ Rules:
 2. Units and amounts come from the investor (what the broker executed), never from the
    estimates of a recommendation. Ask if one is missing.
 3. Name assets by their alias (see the plan tool). Money is in EUR.
-4. aquifer does not advise selling ETFs to rebalance, because the sale is taxed; a large
+4. If the investor needs money, call plan_withdrawal: it says what to sell and in what order.
+   Otherwise aquifer does not advise selling ETFs to rebalance, because the sale is taxed; a large
    drift alert is information for the investor, not an order. Fund-to-fund transfers
    (traspasos) are tax-free in Spain and are advised when a band is breached.
 5. The plan (assets and targets) changes only through `aquifer plan apply`. To help change
@@ -191,6 +193,16 @@ def build_server(service: Service, *, read_only: bool = False, ask: bool = False
         recording anything. Give units, or amount in EUR. Oldest units are sold first (FIFO);
         the tax counts what was already realised this year."""
         return service.estimate_sale(asset, units, amount)
+
+    @server.tool(annotations=_READ)
+    @_tool_errors
+    def plan_withdrawal(amount: float, years: float | None = None) -> WithdrawalAdvice:
+        """What to sell when the investor needs cash: the sales, and the fund transfers around
+        them, that leave the rest worth the most in the long run. amount: EUR to have free to
+        spend after tax. years: how long the rest will stay invested (default 15). It weighs the
+        tax against the drift, compares simpler rules, and records nothing. The order of the
+        steps matters: do not change it. Uses the stored prices: call fetch_prices first."""
+        return service.plan_withdrawal(amount, years)
 
     if read_only:
         @server.tool(name="check", annotations=_READ)

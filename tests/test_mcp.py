@@ -27,7 +27,7 @@ from aquifer.service import Service  # noqa: E402
 T = TypeVar("T")
 
 READING = {"plan", "status", "recommend", "history", "holdings", "estimate_sale", "check",
-           "guide", "check_plan"}
+           "guide", "check_plan", "plan_withdrawal"}
 WRITING = {"fetch_prices", "preview_operations", "preview_undo", "confirm"}
 
 
@@ -62,6 +62,8 @@ def test_results_are_structured_and_errors_explained(home: Path) -> None:
         sale = await client.call_tool("estimate_sale", {"asset": "scv", "units": 30})
         bad = await client.call_tool("estimate_sale", {"asset": "scv", "units": 99})
         typo = await client.call_tool("recommend", {"amount": "lots"})
+        cash = await client.call_tool("plan_withdrawal", {"amount": 500})
+        assert not cash.is_error and cash.structured_content["advice"]["amount"] == 500.0
         return status, sale, bad, typo
 
     status, sale, bad, typo = run(home, body)

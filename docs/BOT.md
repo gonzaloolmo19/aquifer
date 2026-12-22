@@ -107,6 +107,7 @@ Telegram menu shows the ones of your language.
 | `/undo` | `/deshacer` | Remove the last recorded operation |
 | `/history` | `/historial` | The last 10 operations |
 | `/tax ASSET UNITS` or `/tax ASSET 1000 EUR` | `/impuestos …` | Gain and estimated tax of a sale, without recording it |
+| `/withdraw EUR [YEARS]` | `/retirar EUR [AÑOS]` | What to sell to have that cash free of tax, in which order ([`WITHDRAW.md`](WITHDRAW.md)); records nothing |
 | `/help` | `/ayuda` | This list, and the aliases of your assets |
 
 - Assets are named by their alias or ISIN, as in the CLI.

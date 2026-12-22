@@ -4,6 +4,7 @@
 * :class:`Operation`: one row of the operations log (CSV).
 * :class:`PriceQuote`: one price per asset and date (CSV).
 * :class:`Recommendation`: the decision, for people and for the notifier (JSON).
+* :class:`Withdrawal`: what to sell to raise cash.
 * :class:`Config`: settings of the reminders and the Telegram bot (TOML).
 
 The formats are described in ``docs/DATA.md``. The engine (:mod:`aquifer.engine`)
@@ -30,6 +31,13 @@ from aquifer.contracts.recommendation import (
     Recommendation,
     TaxableSale,
 )
+from aquifer.contracts.withdrawal import (
+    CashSale,
+    CashTransfer,
+    Strategy,
+    Withdrawal,
+    WithdrawalPlan,
+)
 
 __all__ = [
     "DEFAULT_FUND_GROUP",
@@ -38,6 +46,8 @@ __all__ = [
     "AssetKind",
     "AssetSpec",
     "AssetStatus",
+    "CashSale",
+    "CashTransfer",
     "Config",
     "Contribution",
     "Currency",
@@ -52,8 +62,11 @@ __all__ = [
     "Policy",
     "PriceQuote",
     "Recommendation",
+    "Strategy",
     "TaxableSale",
     "TelegramConfig",
+    "Withdrawal",
+    "WithdrawalPlan",
     "isin_check_digit",
     "validate_isin",
 ]

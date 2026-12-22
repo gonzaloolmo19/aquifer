@@ -51,6 +51,8 @@ NOTICES: Final[dict[str, str]] = {
                    "counts as {price:,.4f} per unit until a newer one is stored",
     "loss_rule": "a loss only counts if no units of the same asset are bought within two months "
                  "before or after the sale (one year for unlisted funds; art. 33.5 LIRPF)",
+    "loss_refill": "{isin} is sold at a loss: the transfer that refills it, or a contribution, "
+                   "may postpone that loss, and the tax would then be higher",
     # recording: errors
     "unknown_asset": "no asset {ref!r} in the plan; use one of: {names}",
     "not_in_plan": "{isin} is not in the plan",
@@ -66,6 +68,9 @@ NOTICES: Final[dict[str, str]] = {
     "no_known_price": "{isin} has no known price; run a price update first",
     "none_held": "no units of {isin} are held",
     "sell_not_positive": "the amount to sell must be positive",
+    "bad_years": "the years must be a number, 0 or more",
+    "cannot_raise": "{amount:,.2f} EUR after tax cannot be raised: selling everything that can "
+                    "be sold leaves {most:,.2f}",
     "sell_too_many": "selling {units:,.6g} units, but only {held:,.6g} are held",
     "transfer_defers": "moving to another fund with a transfer (traspaso) defers this tax",
     "sale_price_old": "the price is from {date}, {days} days ago",

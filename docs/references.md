@@ -301,6 +301,35 @@ Used by `research/tax_study.py` and [`TAX.md`](TAX.md).
 
   Source: https://sede.agenciatributaria.gob.es/Sede/ayuda/manuales-videos-folletos/manuales-practicos/irpf-2025/c11-ganancias-perdidas-patrimoniales/determinacion-importe-ganancias-perdidas-patrimon-especificas/transmisiones-reembolsos-acciones-iic/regimen-general.html
 
+## 4e. Raising cash
+
+Used by `aquifer/withdraw.py` and [`WITHDRAW.md`](WITHDRAW.md). The cost formula and the search
+are **own derivation**.
+
+- **OCU (December 2026)**, how to save tax with investment funds. *Read.* Transferring the older
+  units to another fund before redeeming the newer ones —
+  https://www.ocu.org/inversiones/fiscalidad-y-derechos/impuestos/articulos/2026/12/ahorrar-impuestos-fondos-inversion
+- **Horos AM**, FIFO in redemptions and transfers. *Read.* The same technique —
+  https://horosam.com/fifo-fondos-de-inversion-reembolso-traspaso/
+- **CNMV (2026)**, *Guía de fiscalidad de los fondos de inversión*. *Read.* FIFO, 19 %
+  withholding on the gain of a redemption, none on a transfer —
+  https://www.cnmv.es/DocPortal/Publicaciones/Guias/GuiaFiscalidadFondosInversion2026.pdf
+- **DGT V0796-26** (9 April 2026): FIFO runs per share class; units that arrive by transfer join
+  with their original date. *Read in a summary* —
+  https://www.iberley.es/resoluciones/resolucion-vinculante-direccion-general-tributos-v0796-26-09-04-2026-111708833
+- **Withholding:** art. 101.6 LIRPF and art. 96 RIRPF for funds, art. 75.3.j RIRPF for the
+  exemption of ETFs. *Secondary sources only; the BOE text of arts. 75 and 96 was not checked.*
+- **Window for losses in unlisted funds: disputed.** Two months or one year (art. 33.5.f or g):
+  - one year: the AEAT's help for Modelo 100 (2025). **aquifer uses this one**, the stricter;
+  - two months: DGT V2067-06 (2006), and OCU;
+  - left open: DGT V2234-25 (24 November 2025).
+
+  *The rulings were seen only in* https://guiafiscal.es/inversiones/fondos-de-inversion-fiscalidad-2026-guia/.
+  No source says whether an incoming transfer counts as a repurchase, so aquifer only warns.
+- **DeMiguel, V. & Uppal, R. (2005).** Portfolio investment with the exact tax basis via
+  nonlinear programming. *Management Science* 51(2). Lot-level optimisation. *Searched, not
+  read* — https://papers.ssrn.com/sol3/papers.cfm?abstract_id=559925
+
 ## 5. Other results seen during the search (not used)
 
 - Kitces, M. — *An in-depth look at optimal rebalancing strategies* (webinar handouts).

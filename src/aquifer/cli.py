@@ -13,6 +13,7 @@ Data commands work on a data folder (``--home``, ``$AQUIFER_HOME`` or
 * ``undo``: remove the last recorded operation.
 * ``history``: the last operations.
 * ``tax ASSET [UNITS] [--eur AMOUNT]``: gain and tax of a sale, without recording it.
+* ``withdraw AMOUNT [--years N]``: what to sell to have that cash free of tax.
 * ``plan check FILE``, ``plan apply FILE``: check a proposed plan against the data,
   then replace ``plan.toml`` with it (after a confirmation; the old one is kept as ``.bak``).
   ``plan accept``: take a hand-edited ``plan.toml`` as approved (see ``plan_changed``).
@@ -50,7 +51,7 @@ from aquifer.bookkeeping import (
     simulate_sale,
 )
 from aquifer.bot.app import Bot, discover_chats
-from aquifer.bot.render import render_report
+from aquifer.bot.render import render_report, render_withdrawal
 from aquifer.bot.telegram import Telegram, TelegramError
 from aquifer.bot.telegram import http_post as telegram_post
 from aquifer.contracts.config import Config
@@ -78,6 +79,7 @@ from aquifer.planning import check_plan, current_plan
 from aquifer.service import Service
 from aquifer.tasks import run_task
 from aquifer.valuation import EmptyPortfolioError
+from aquifer.withdraw import DEFAULT_YEARS, Assumptions, withdraw
 from aquifer.workspace import (
     Workspace,
     init_workspace,
@@ -213,6 +215,14 @@ def _parser() -> argparse.ArgumentParser:
     tax.add_argument("units", nargs="?", type=_number, default=None, help="units to sell")
     tax.add_argument("--eur", type=_number, default=None, help="... or the EUR to sell")
     tax.add_argument("--as-of", type=_date, default=None, help="date (default: today)")
+
+    cash = sub.add_parser("withdraw", parents=[_files()],
+                          help="what to sell to raise cash, tax and balance considered")
+    cash.add_argument("amount", type=_number, help="EUR to have free to spend, after tax")
+    cash.add_argument("--years", type=float, default=DEFAULT_YEARS,
+                      help="years the rest will stay invested (default 15)")
+    cash.add_argument("--as-of", type=_date, default=None, help="date (default: today)")
+    cash.add_argument("--lang", choices=["en", "es"], default="en", help="language (default en)")
 
     plan_cmd = sub.add_parser("plan", help="check or apply a proposed plan file")
     psub = plan_cmd.add_subparsers(dest="action", required=True, metavar="check|apply|accept")
@@ -679,6 +689,20 @@ def _tax(args: argparse.Namespace) -> int:
     return 0
 
 
+def _withdraw(args: argparse.Namespace) -> int:
+    ws = _workspace(args)
+    plan = load_plan(_require(ws.plan, "plan"))
+    ledger = load_ledger(_require(ws.ledger, "operations log"))
+    prices = load_prices(_require(ws.prices, "prices file"))
+    try:
+        advice = withdraw(plan, ledger.operations, prices, args.amount,
+                          args.as_of or dt.date.today(), Assumptions(args.years))
+    except LedgerError as err:
+        raise ledger.locate(err) from None
+    print(render_withdrawal(args.lang, plan, advice))
+    return 0
+
+
 def _plan_cmd(args: argparse.Namespace, ask: Ask) -> int:
     ws = _workspace(args)
     if args.action == "accept":
@@ -774,6 +798,8 @@ def main(argv: Sequence[str] | None = None, ask: Ask = _ask) -> int:
             return _holdings(args)
         if args.command == "tax":
             return _tax(args)
+        if args.command == "withdraw":
+            return _withdraw(args)
         if args.command == "plan":
             return _plan_cmd(args, ask)
         if args.command == "notify":

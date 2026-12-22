@@ -49,6 +49,7 @@ from aquifer.bot.render import (
     render_report,
     render_status,
     render_tax,
+    render_withdrawal,
 )
 from aquifer.contracts.common import Contract
 from aquifer.contracts.config import Language
@@ -56,6 +57,7 @@ from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import AssetKind, Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import Recommendation
+from aquifer.contracts.withdrawal import Withdrawal
 from aquifer.guide import guide as guide_text
 from aquifer.holdings import LedgerError, replay
 from aquifer.notices import notice
@@ -73,6 +75,7 @@ from aquifer.io import (
 )
 from aquifer.sources import Getter, update_prices, with_jumps_accepted
 from aquifer.tasks import run_task
+from aquifer.withdraw import Assumptions, withdraw
 from aquifer.workspace import ENV_ROOT, Workspace, plan_changed, plan_is_template
 
 __all__ = [
@@ -234,6 +237,18 @@ class SaleEstimate(Contract):
     gain_already_realized_this_year: float
     tax: float
     notes: tuple[str, ...]
+
+
+class WithdrawalAdvice(Contract):
+    """What to sell to raise cash; nothing is recorded.
+
+    Attributes:
+        summary: The orders in the order they must be placed, their tax, and the comparison.
+        advice: The exact figures.
+    """
+
+    summary: str
+    advice: Withdrawal
 
 
 class PriceChangeInfo(Contract):
@@ -502,6 +517,16 @@ class Service:
                 proceeds=sim.proceeds, cost=sim.cost, gain=sim.gain,
                 gain_already_realized_this_year=sim.prior_gain, tax=sim.tax,
                 notes=tuple(plan.named(n) for n in sim.notes))
+        return self._guard(run)
+
+    def plan_withdrawal(self, amount: float, years: float | None = None) -> WithdrawalAdvice:
+        """What to sell to have ``amount`` EUR to spend after tax."""
+        def run() -> WithdrawalAdvice:
+            plan = self._plan()
+            later = Assumptions() if years is None else Assumptions(years)
+            advice = withdraw(plan, self._operations(), self._prices(), amount, self._today(),
+                              later)
+            return WithdrawalAdvice(summary=render_withdrawal("en", plan, advice), advice=advice)
         return self._guard(run)
 
     def guide(self, topic: str | None = None) -> str:

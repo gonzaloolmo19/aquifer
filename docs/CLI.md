@@ -58,6 +58,7 @@ aquifer buy scv 12.5 1040     # record what you executed: units, then EUR paid w
 | `undo` | Remove the last recorded operation (the last row of the file) |
 | `history [-n N]` | The last N operations |
 | `tax ASSET UNITS` / `tax ASSET --eur EUR` | Gain and estimated tax of a sale, without recording it (FIFO, counting what you already realised this year) |
+| `withdraw EUR` | What to sell to have that cash free of tax: the sales and transfers in order, the tax, and simpler rules for comparison ([`WITHDRAW.md`](WITHDRAW.md)). `--years N` the rest stays invested (15), `--lang es`. Records nothing |
 | `plan check FILE` | Validate a proposed plan against your data: problems, changes, this month's orders under it |
 | `plan apply FILE` | The same, then replace `plan.toml` with it after asking (old copy in `plan.toml.bak`) |
 | `plan accept` | Take a hand-edited `plan.toml` as approved; until then `status` and the reminders say it changed without `plan apply` |

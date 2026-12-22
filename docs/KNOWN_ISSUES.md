@@ -404,13 +404,12 @@ in place.
 
 ## B. Modelling and API limitations
 
-### M1 — Withdrawals (C < 0) unsupported · Medium · Open
-Vanguard's guidance is to take withdrawals from overweight assets. The joint formulation extends
-naturally to C < 0, but validation currently rejects it.
-**Needs a decision first (2026-12-22):** the mathematics is the easy part. With ETFs or funds with
-gains, the sale that best restores the targets and the one that pays least tax differ, and
-only the investor can say how to weigh them. Until then, `aquifer tax` compares the tax of
-selling each asset. It matters when withdrawals begin, not while contributing.
+### M1 — Withdrawals (C < 0) unsupported · Medium · **Fixed** (outside the engine)
+The sale that best restores the targets and the one that pays least tax differ, so it needed a
+way to weigh them. `aquifer withdraw` (2026-12-22) puts both in EUR of today: the tax, net of the
+later tax it saves, and the price of the drift that transfers and contributions cannot correct.
+Derivation, simulation and limits: [`WITHDRAW.md`](WITHDRAW.md).
+The engine itself still rejects C < 0: it knows nothing about lots or taxes.
 
 ### M2 — `plan_rebalance` requires Σw* = 1; `waterfill` accepts Σw* ≤ 1 · Low · By design
 The two modules disagree. The internal-transfer feasibility proof needs Σw* = 1. An implicit
@@ -831,6 +830,12 @@ survives a restart. The conversation itself, meaning the step reached and the an
 lives in memory: a restart in the middle drops it, and nothing is written. Pressing the
 button again starts over. Persisting each answer would cost a write per message for a rare
 case.
+
+### N39 — Transfers after a sale at a loss may postpone the loss · Low · Open (warned)
+`aquifer withdraw` can advise selling a fund at a loss and refilling it with a transfer. No source
+says whether an incoming transfer counts as a repurchase (art. 33.5 LIRPF). The tax shown assumes
+it does not, and a warning says so. **To close it:** a DGT ruling, or a plan that refills another
+fund first.
 
 ### N18 — Appending to a hand-written log broke its columns · Medium · **Fixed**
 - **Where:** `aquifer.io.append_operation`.

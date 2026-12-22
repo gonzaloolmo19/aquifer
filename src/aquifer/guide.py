@@ -137,6 +137,15 @@ Spanish income tax on savings, as aquifer models it (an estimate, not tax advice
   rebalance.
 - No tax is due on unrealised gains, and gains are not taxed at death (heirs take the value).
 Use estimate_sale for "how much tax if I sell X?". It records nothing.
+
+Raising cash: use plan_withdrawal (`aquifer withdraw EUR`, /withdraw in the bot) for "I need
+X EUR, what do I sell?". It sells what realises the least gain, unless that would leave ETFs
+too far from their targets, and brings the funds back with tax-free transfers.
+- Order matters: a transfer listed after the sale must not be made before it. The units that
+  arrive keep their old date, so they would be sold first, with their gain.
+- A fund sale withholds 19 % of its gain; the rest of the tax is paid with the tax return.
+- Money not invested yet pays no tax: use this month's contribution first.
+- Once done, record each sale and transfer as usual.
 """
 
 _PRICES = """\

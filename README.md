@@ -41,6 +41,8 @@ Orders:
 - **Bookkeeping from an append-only log.** Holdings, FIFO lots, realised gains and money in
   transit are all derived from `ledger.csv`, never typed in. `aquifer tax` estimates the
   Spanish tax of a sale before you make it, and warns about the two-month loss rule.
+- **Raising cash.** `aquifer withdraw 5000` says what to sell, and which transfers to make
+  before or after, so that the rest is worth the most in the long run.
 - **Prices without API keys.** Prices come from public pages (Financial Times, justETF).
   A new price is stored only after sanity checks, and large jumps wait for confirmation.
 - **Three ways in:**
@@ -56,6 +58,7 @@ The design was measured before it was built:
 - [`docs/RESEARCH.md`](docs/RESEARCH.md): contribution and band policies, simulated against
   the literature;
 - [`docs/TAX.md`](docs/TAX.md): when selling a taxed ETF pays off;
+- [`docs/WITHDRAW.md`](docs/WITHDRAW.md): what to sell when you need cash;
 - [`docs/SHIELD.md`](docs/SHIELD.md): a trend-following "crisis shield".
 
 The main finding is that sending each contribution to what is below target captures most
@@ -110,8 +113,9 @@ src/aquifer/
 ├── bot/          Telegram bot (stdlib only)
 ├── advice.py     engine + data → recommendation
 ├── bookkeeping.py, holdings.py   lots, gains, taxes
+├── withdraw.py   what to sell to raise cash
 ├── cli.py, service.py, mcp_server.py
-research/         reproducible studies behind docs/RESEARCH.md, TAX.md and SHIELD.md
+research/         reproducible studies behind docs/RESEARCH.md, TAX.md, SHIELD.md, WITHDRAW.md
 tests/
 ```
 

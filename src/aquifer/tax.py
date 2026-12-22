@@ -44,6 +44,7 @@ __all__ = [
     "SaleEstimate",
     "estimate_sale",
     "incremental_tax",
+    "months_later",
     "repurchase_blocks_loss",
     "savings_tax",
 ]
@@ -86,7 +87,7 @@ def incremental_tax(gain: float, prior_base: float = 0.0) -> float:
     return savings_tax(max(prior_base + gain, 0.0)) - savings_tax(max(prior_base, 0.0))
 
 
-def _months_later(day: dt.date, months: int) -> dt.date:
+def months_later(day: dt.date, months: int) -> dt.date:
     """The same day ``months`` later, or the last day of that month if it is shorter."""
     year, month0 = divmod(day.year * 12 + day.month - 1 + months, 12)
     last = calendar.monthrange(year, month0 + 1)[1]
@@ -104,7 +105,7 @@ def repurchase_blocks_loss(
     months = LOSS_WINDOW_MONTHS[kind]
     loss: dict[dt.date, float] = {}
     for d in disposals:
-        if d.isin == isin and d.date <= bought <= _months_later(d.date, months):
+        if d.isin == isin and d.date <= bought <= months_later(d.date, months):
             loss[d.date] = loss.get(d.date, 0.0) + d.gain
     return max((date for date, gain in loss.items() if gain <= -_CENT), default=None)
 

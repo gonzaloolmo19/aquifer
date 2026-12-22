@@ -28,6 +28,7 @@ and the agent calls the tools below.
 | `history(limit?)` | The last operations | No |
 | `holdings` | Lots with date and cost, money in transit, realised gains per year | No |
 | `estimate_sale(asset, units? \| amount?)` | Gain and estimated tax of a sale, without recording it | No |
+| `plan_withdrawal(amount, years?)` | What to sell to raise cash, tax and balance considered ([`WITHDRAW.md`](WITHDRAW.md)) | No |
 | `fetch_prices` | Download and check the latest prices | Prices |
 | `preview_operations([...])` | Check executed operations; return a summary and a token | No |
 | `preview_undo` | Show the last operation, ready to remove | No |
