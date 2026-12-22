@@ -54,6 +54,7 @@ from aquifer.bot.app import Bot, discover_chats
 from aquifer.bot.render import render_report, render_withdrawal
 from aquifer.bot.telegram import Telegram, TelegramError
 from aquifer.bot.telegram import http_post as telegram_post
+from aquifer.color import paint, wanted
 from aquifer.contracts.config import Config
 from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import Plan
@@ -339,7 +340,7 @@ def _status(args: argparse.Namespace) -> int:
         print("Nothing is held yet. Record your positions with `aquifer buy`, or see the first "
               "orders with `aquifer recommend AMOUNT`.")
         return 0
-    print(_named(plan, format_status(rec, plan)))
+    _show(_named(plan, format_status(rec, plan)))
     if plan_changed(ws):
         print("\n" + PLAN_CHANGED)
     return 0
@@ -357,7 +358,7 @@ def _recommend(args: argparse.Namespace) -> int:
         rec = recommend(plan, ledger.operations, prices, as_of, cash, digest)
     except LedgerError as err:
         raise ledger.locate(err) from None
-    print(_named(plan, format_recommendation(rec)))
+    _show(_named(plan, format_recommendation(rec)))
     if args.json is not None:
         save_recommendation(rec, args.json)
     return 0
@@ -370,7 +371,7 @@ def _fetch(args: argparse.Namespace, get: Getter | None = None) -> int:
     stored = load_prices(ws.prices) if ws.prices.exists() else ()
     result = update_prices(plan, stored, get, dt.date.today(), max_jump=args.max_jump,
                            accept_jumps=args.accept_jumps, pause=FETCH_PAUSE)
-    print(format_update(result))
+    _show(format_update(result))
     if args.dry_run:
         print("\nDry run: nothing written.")
     elif any(c.status == "updated" for c in result.changes) or not ws.prices.exists():
@@ -564,6 +565,11 @@ def format_preview(plan: Plan, pv: Preview) -> str:
     return "\n".join(rows)
 
 
+def _show(text: str) -> None:
+    """Print a report, in colour if the output is a terminal that can show it."""
+    print(paint(text) if wanted(sys.stdout) else text)
+
+
 def _named(plan: Plan | None, text: str) -> str:
     """Replace the plan's ISINs in a message by their alias or name."""
     return text if plan is None else plan.named(text)
@@ -581,7 +587,7 @@ def _record(ws: Workspace, plan: Plan, op: Operation, yes: bool, ask: Ask) -> in
     digest = file_digest(ws.ledger)
     prices = load_prices(ws.prices) if ws.prices.exists() else ()
     pv = preview(plan, ledger.operations if ledger else (), prices, op, dt.date.today())
-    print(_named(plan, format_preview(plan, pv)))
+    _show(_named(plan, format_preview(plan, pv)))
     if not yes and not ask("Record this operation?"):
         print("Cancelled: nothing written.")
         return 1
@@ -685,7 +691,7 @@ def _tax(args: argparse.Namespace) -> int:
         raise OperationError("give the units to sell, or --eur with the amount")
     sim = simulate_sale(plan, ledger.operations, prices, args.asset,
                         args.as_of or dt.date.today(), units=args.units, amount=args.eur)
-    print(plan.named(format_sale(plan, sim)))
+    _show(plan.named(format_sale(plan, sim)))
     return 0
 
 
@@ -699,7 +705,7 @@ def _withdraw(args: argparse.Namespace) -> int:
                           args.as_of or dt.date.today(), Assumptions(args.years))
     except LedgerError as err:
         raise ledger.locate(err) from None
-    print(render_withdrawal(args.lang, plan, advice))
+    _show(render_withdrawal(args.lang, plan, advice))
     return 0
 
 
@@ -735,7 +741,7 @@ def _plan_cmd(args: argparse.Namespace, ask: Ask) -> int:
         print("No changes against the current plan.")
     if result.recommendation is not None and result.plan is not None:
         print("\nThis month's recommendation under it:\n")
-        print(result.plan.named(format_recommendation(result.recommendation)))
+        _show(result.plan.named(format_recommendation(result.recommendation)))
     if args.action == "check":
         return 0
     if not args.yes and not ask(f"Replace {ws.plan} with {file.name}?"):
