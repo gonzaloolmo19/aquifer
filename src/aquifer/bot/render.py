@@ -147,6 +147,9 @@ def render_report(lang: Language, report: Report) -> str:
     ]
     if report.plan_changed:
         stale.insert(0, t(lang, "plan_changed"))
+    if report.task == "check":  # a recommendation already lists them among its warnings
+        problems.extend(t(lang, "stale_price", label=plan.label(a.isin),
+                          date=_date(lang, a.price_date)) for a in report.stale_prices)
     if report.task == "recommend":
         rows = [render_recommendation(lang, rec, plan)]
         rows.extend(stale)

@@ -31,6 +31,7 @@ from aquifer.portfolio import Portfolio
 
 __all__ = [
     "AssetValuation",
+    "EmptyPortfolioError",
     "Valuation",
     "ValuationError",
     "check_operations",
@@ -48,6 +49,16 @@ class ValuationError(ValueError):
     def __init__(self, problems: Sequence[str]) -> None:
         self.problems = tuple(problems)
         super().__init__("\n".join(self.problems))
+
+
+class EmptyPortfolioError(ValuationError):
+    """Nothing is held and there is no new cash: there are no weights to judge yet."""
+
+    def __init__(self) -> None:
+        super().__init__([
+            "nothing is held yet: record the positions with a buy, or ask for a recommendation "
+            "with an amount to see the first orders"
+        ])
 
 
 @dataclass(frozen=True, slots=True)

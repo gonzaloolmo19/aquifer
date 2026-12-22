@@ -8,6 +8,7 @@ The token is part of every URL; it is never logged or shown in an error.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -18,7 +19,8 @@ __all__ = ["API", "Button", "Post", "Telegram", "TelegramError", "http_post"]
 
 API: Final = "https://api.telegram.org"
 
-#: Sends ``payload`` as JSON to ``url`` and returns the decoded answer; may raise OSError.
+#: Sends ``payload`` as JSON to ``url`` and returns the decoded answer; may raise OSError
+#: or HTTPException.
 Post = Callable[[str, dict[str, Any], float], dict[str, Any]]
 
 #: An inline button: its label and the data sent back when it is pressed (≤ 64 bytes).
@@ -74,7 +76,7 @@ class Telegram:
         payload = {k: v for k, v in params.items() if v is not None}
         try:
             answer = self._post(url, payload, wait)
-        except (OSError, ValueError) as err:
+        except (OSError, ValueError, http.client.HTTPException) as err:
             raise TelegramError(f"{method}: {self._hide(str(err))}") from None
         if not answer.get("ok"):
             code = answer.get("error_code")

@@ -102,9 +102,18 @@ def _errors(prefix: str, err: ValidationError) -> list[str]:
     return out
 
 
+def _read_text(path: Path) -> str:
+    """The text of an input file; a file that is not UTF-8 is an :class:`InputError`."""
+    try:
+        return path.read_text(encoding="utf-8-sig")
+    except UnicodeDecodeError as err:
+        line = err.object[:err.start].count(b"\n") + 1
+        raise InputError([f"{path.name}:{line}: not UTF-8 text; save the file as UTF-8"]) from None
+
+
 def load_plan(path: Path) -> Plan:
     """Read and validate a plan file (TOML)."""
-    return parse_plan(path.read_text(encoding="utf-8-sig"), path.name)
+    return parse_plan(_read_text(path), path.name)
 
 
 def parse_plan(text: str, name: str = "plan") -> Plan:
@@ -129,8 +138,7 @@ def load_config(path: Path) -> Config:
     if not path.exists():
         return Config()
     try:
-        with path.open("rb") as fh:
-            data = tomllib.load(fh)
+        data = tomllib.loads(_read_text(path))
     except tomllib.TOMLDecodeError as err:
         raise InputError([f"{path.name}: not valid TOML: {err}"]) from None
     try:
@@ -141,14 +149,17 @@ def load_config(path: Path) -> Config:
 
 def _load_csv(
     path: Path, model: type[M], columns: Sequence[str], required: Sequence[str]
-) -> tuple[list[M], list[int]]:
+) -> tuple[list[M], list[tuple[int, int]]]:
+    """The rows of a CSV file as ``model``, each with its first and last line in the file."""
     problems: list[str] = []
     items: list[M] = []
-    lines: list[int] = []
-    with path.open(newline="", encoding="utf-8-sig") as fh:
+    spans: list[tuple[int, int]] = []
+    end = 0
+    with _io.StringIO(_read_text(path)) as fh:
         reader = csv.reader(fh)
         header: list[str] | None = None
         for row in reader:
+            start, end = end + 1, reader.line_num
             if not any(cell.strip() for cell in row) or row[0].lstrip().startswith("#"):
                 continue
             if header is None:
@@ -171,23 +182,31 @@ def _load_csv(
             }
             try:
                 items.append(model.model_validate(data))
-                lines.append(reader.line_num)
+                spans.append((start, end))
             except ValidationError as err:
                 problems.extend(_errors(f"{path.name}:{reader.line_num}", err))
     if header is None and not problems:
         problems.append(f"{path.name}: no header row")
     if problems:
         raise InputError(problems)
-    return items, lines
+    return items, spans
 
 
 @dataclass(frozen=True, slots=True)
 class Ledger:
-    """An operations log read from a file, with the line of each operation."""
+    """An operations log read from a file, with the first and last line of each operation.
+
+    A row takes one line, except in a hand-written log with a line break inside quotes.
+    """
 
     path: Path
     operations: tuple[Operation, ...]
-    lines: tuple[int, ...]
+    spans: tuple[tuple[int, int], ...]
+
+    @property
+    def lines(self) -> tuple[int, ...]:
+        """The line where each operation starts."""
+        return tuple(start for start, _ in self.spans)
 
     def locate(self, err: LedgerError) -> InputError:
         """Turn a replay error into an input error that names the file and line."""
@@ -196,8 +215,8 @@ class Ledger:
 
 def load_ledger(path: Path) -> Ledger:
     """Read and validate an operations log (CSV)."""
-    ops, lines = _load_csv(path, Operation, LEDGER_COLUMNS, _LEDGER_REQUIRED)
-    return Ledger(path, tuple(ops), tuple(lines))
+    ops, spans = _load_csv(path, Operation, LEDGER_COLUMNS, _LEDGER_REQUIRED)
+    return Ledger(path, tuple(ops), tuple(spans))
 
 
 def load_prices(path: Path) -> tuple[PriceQuote, ...]:
@@ -290,6 +309,14 @@ def _operation_cells(op: Operation) -> dict[str, str]:
     }
 
 
+def _lines(text: str) -> list[str]:
+    """The lines of ``text``, with their ends, numbered as the CSV reader numbers them.
+
+    ``str.splitlines`` also splits on characters such as U+2028, which may appear in a note.
+    """
+    return _io.StringIO(text).readlines()
+
+
 def _csv_line(cells: Sequence[str]) -> str:
     out = _io.StringIO()
     csv.writer(out, lineterminator="\n").writerow(cells)
@@ -306,7 +333,7 @@ def _with_operation(text: str, op: Operation) -> str:
     cells = _operation_cells(op)
     if not text.strip():
         return ",".join(LEDGER_COLUMNS) + "\n" + _csv_line(list(cells.values()))
-    lines = text.splitlines(keepends=True)
+    lines = _lines(text)
     reader = csv.reader(_io.StringIO(text))
     header: list[str] = []
     for row in reader:
@@ -374,8 +401,9 @@ def remove_last_operation(
         ledger = load_ledger(path)
         if not ledger.operations:
             raise InputError([f"{path.name}: no operations to remove"])
-        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
-        del lines[ledger.lines[-1] - 1]
+        lines = _lines(path.read_text(encoding="utf-8"))
+        start, end = ledger.spans[-1]
+        del lines[start - 1:end]
         backup = _replace_text(path, "".join(lines))
         return ledger.operations[-1], backup
 

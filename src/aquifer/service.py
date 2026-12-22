@@ -435,6 +435,8 @@ class Service:
                                for c in report.prices.failed)
                 reasons.extend(f"new price of {plan.label(c.spec.isin)} held back"
                                for c in report.prices.kept)
+            reasons.extend(f"the price of {plan.label(a.isin)} has not changed since "
+                           f"{a.price_date}" for a in report.stale_prices)
             return CheckResult(needs_attention=report.needs_attention, reasons=tuple(reasons),
                                summary=render_report("en", report), recommendation=rec)
         return self._guard(run)

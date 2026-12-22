@@ -3,22 +3,82 @@
 ``operations`` → :func:`~aquifer.holdings.replay` → :func:`~aquifer.valuation.value`
 → :meth:`~aquifer.portfolio.Portfolio.rebalance` → :class:`Recommendation`, with
 :func:`~aquifer.alerts.drift_alerts` for drifts only a taxable sale could fix.
+
+The engine works with exact amounts. The orders are what a broker accepts, so here they are
+rounded to cents: the contributions still add up to the new cash, and what is under a cent
+is dropped.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import math
 from collections.abc import Sequence
+from dataclasses import replace
 
 from aquifer.alerts import drift_alerts
 from aquifer.contracts.ledger import Operation
 from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import AssetStatus, OrderAdvice, Recommendation
-from aquifer.holdings import replay
-from aquifer.valuation import ValuationError, check_operations, value
+from aquifer.holdings import Holdings, replay
+from aquifer.portfolio import Order
+from aquifer.tax import LOSS_WINDOW_MONTHS, repurchase_blocks_loss
+from aquifer.valuation import (
+    EmptyPortfolioError,
+    Valuation,
+    ValuationError,
+    check_operations,
+    value,
+)
 
 __all__ = ["format_recommendation", "format_status", "recommend"]
+
+
+def _in_cents(orders: Sequence[Order], cash: float) -> list[Order]:
+    """The same orders in whole cents, without those under a cent.
+
+    A transfer is rounded down, so it never asks for more than the fund holds. The cents
+    that rounding down takes from the contributions go to the largest remainders, so they
+    add up to ``cash``.
+    """
+    slack = 1e-6  # cents: 12.34 is stored as 12.339999..., which is still 12.34
+    cents = [math.floor(o.amount * 100.0 + slack) for o in orders]
+    fresh = [i for i, o in enumerate(orders) if o.kind == "contribution"]
+    missing = round(cash * 100.0) - sum(cents[i] for i in fresh)
+    by_remainder = sorted(fresh, key=lambda i: cents[i] - orders[i].amount * 100.0)
+    for i in by_remainder[:max(missing, 0)]:
+        cents[i] += 1
+    return [replace(o, amount=c / 100.0) for o, c in zip(orders, cents, strict=True) if c > 0]
+
+
+def _order_warnings(
+    plan: Plan, holdings: Holdings, valuation: Valuation, orders: Sequence[Order], as_of: dt.date
+) -> list[str]:
+    """What stands in the way of an order, or makes it cost more than it seems."""
+    out: list[str] = []
+    leaving: dict[str, float] = {}
+    for o in orders:
+        if o.source is not None:
+            leaving[o.source] = leaving.get(o.source, 0.0) + o.amount
+    for source, amount in leaving.items():
+        settled = valuation.asset(source).market_value
+        if amount > settled + 0.01:
+            out.append(
+                f"the transfer of {amount:,.2f} EUR out of {source} cannot be placed in full "
+                f"yet: only {settled:,.2f} EUR are there, the rest is still in transit"
+            )
+    for o in orders:
+        if o.kind != "contribution":
+            continue
+        kind = plan.asset(o.target).kind
+        sold = repurchase_blocks_loss(holdings.disposals, o.target, kind, as_of)
+        if sold is not None:
+            out.append(
+                f"{o.target} was sold at a loss on {sold}: buying it within "
+                f"{LOSS_WINDOW_MONTHS[kind]} months defers that loss (art. 33.5 LIRPF)"
+            )
+    return out
 
 
 def recommend(
@@ -42,6 +102,7 @@ def recommend(
     Raises:
         LedgerError: The log is inconsistent (selling more than held, ...).
         ValuationError: The data cannot be valued (missing price, ...).
+        EmptyPortfolioError: Nothing is held and there is no new cash.
         CollapsedBandError: An asset has no cost at all (see the plan's policy).
     """
     if cash_inflow is None:
@@ -51,11 +112,14 @@ def recommend(
         raise ValuationError(problems)
     holdings = replay(operations, as_of)
     valuation = value(plan, holdings, prices, as_of)
+    if valuation.total <= 0.0 and cash_inflow == 0.0:
+        raise EmptyPortfolioError
     report = valuation.portfolio(plan).rebalance(cash_inflow, plan.policy.to_config())
+    advised = _in_cents(report.orders, cash_inflow)
 
     names = {spec.isin: spec.name for spec in plan.assets}
     orders = []
-    for order in report.orders:
+    for order in advised:
         quote = valuation.asset(order.target).price
         orders.append(
             OrderAdvice(
@@ -110,10 +174,11 @@ def recommend(
         total_value=valuation.total,
         orders=tuple(orders),
         assets=tuple(assets),
-        has_transfers=bool(report.transfers),
+        has_transfers=any(o.kind == "transfer" for o in advised),
         unresolved=report.unresolved_ids,
         realized_gain_ytd=holdings.realized_gain(as_of.year),
-        warnings=valuation.warnings,
+        warnings=(*valuation.warnings,
+                  *_order_warnings(plan, holdings, valuation, advised, as_of)),
         drift_alerts=alerts,
         inputs_digest=inputs_digest,
     )
@@ -216,8 +281,8 @@ def format_status(rec: Recommendation, plan: Plan) -> str:
     if rec.has_transfers:
         rows.append("Action: a transfer between funds is due now; see `aquifer recommend 0`.")
     elif any(a.status != "ok" for a in rec.assets):
-        rows.append("Action: outside a band, but no transfer can fix it; "
-                    "the next contribution will (see `aquifer recommend`).")
+        rows.append("Action: outside a band, but no transfer can fix it; new money will, "
+                    "little by little (see `aquifer recommend`).")
     else:
         rows.append("Action: none; every asset is inside its band.")
     if plan.contribution is not None:

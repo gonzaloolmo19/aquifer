@@ -20,21 +20,40 @@ Approximations:
   passed in ``prior_base``.
 * A net loss lowers the tax only down to a zero base. Carrying losses forward
   four years and offsetting them against other income (art. 49) are ignored.
-* The deferral of losses on repurchase (art. 33.5 f and g) is not modelled.
+* The deferral of losses on repurchase (art. 33.5 f and g) is not in the figures. It is
+  only pointed out: :func:`repurchase_blocks_loss` tells when a purchase falls in the window.
 
 This is an estimate for decisions, not tax advice. Pure functions, no I/O.
 """
 
 from __future__ import annotations
 
+import calendar
+import datetime as dt
 import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final
 
-from aquifer.holdings import UNIT_TOL, Lot
+from aquifer.contracts.plan import AssetKind
+from aquifer.holdings import UNIT_TOL, Disposal, Lot
 
-__all__ = ["SAVINGS_SCALE", "SaleEstimate", "estimate_sale", "incremental_tax", "savings_tax"]
+__all__ = [
+    "LOSS_WINDOW_MONTHS",
+    "SAVINGS_SCALE",
+    "SaleEstimate",
+    "estimate_sale",
+    "incremental_tax",
+    "repurchase_blocks_loss",
+    "savings_tax",
+]
+
+#: Months before and after a sale at a loss in which buying the same security defers the
+#: loss: listed ones (art. 33.5 f LIRPF) and unlisted ones (art. 33.5 g).
+LOSS_WINDOW_MONTHS: Final[dict[AssetKind, int]] = {"etf": 2, "fund": 12}
+
+#: Losses below this (EUR) are rounding, not losses.
+_CENT: Final = 0.01
 
 #: (upper limit of the bracket, rate), ascending.
 SAVINGS_SCALE: Final[tuple[tuple[float, float], ...]] = (
@@ -65,6 +84,29 @@ def incremental_tax(gain: float, prior_base: float = 0.0) -> float:
     base zero.
     """
     return savings_tax(max(prior_base + gain, 0.0)) - savings_tax(max(prior_base, 0.0))
+
+
+def _months_later(day: dt.date, months: int) -> dt.date:
+    """The same day ``months`` later, or the last day of that month if it is shorter."""
+    year, month0 = divmod(day.year * 12 + day.month - 1 + months, 12)
+    last = calendar.monthrange(year, month0 + 1)[1]
+    return dt.date(year, month0 + 1, min(day.day, last))
+
+
+def repurchase_blocks_loss(
+    disposals: Sequence[Disposal], isin: str, kind: AssetKind, bought: dt.date
+) -> dt.date | None:
+    """Date of the latest sale of ``isin`` at a loss that a purchase on ``bought`` defers.
+
+    ``None`` if there is none. Only sales up to ``bought`` count: the purchases before a
+    sale are the seller's to check when selling.
+    """
+    months = LOSS_WINDOW_MONTHS[kind]
+    loss: dict[dt.date, float] = {}
+    for d in disposals:
+        if d.isin == isin and d.date <= bought <= _months_later(d.date, months):
+            loss[d.date] = loss.get(d.date, 0.0) + d.gain
+    return max((date for date, gain in loss.items() if gain <= -_CENT), default=None)
 
 
 @dataclass(frozen=True, slots=True)

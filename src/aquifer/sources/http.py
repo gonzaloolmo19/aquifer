@@ -6,6 +6,7 @@ parsers and the update logic are tested offline with canned responses.
 
 from __future__ import annotations
 
+import http.client
 import time
 import urllib.error
 import urllib.request
@@ -46,7 +47,7 @@ def http_get(url: str) -> bytes:
                 time.sleep(RETRY_WAITS[attempt])
                 continue
             raise SourceError(f"HTTP {err.code} from {url}") from None
-        except (urllib.error.URLError, TimeoutError, OSError) as err:
+        except (http.client.HTTPException, OSError) as err:  # URLError, timeouts, cut answers
             if attempt < len(RETRY_WAITS):
                 time.sleep(RETRY_WAITS[attempt])
                 continue

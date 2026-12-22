@@ -101,7 +101,7 @@ date,kind,isin,units,amount,counterparty,note
 2025-06-13,transfer_in,ZZ0000000024,95.2,,ZZ0000000032,
 ```
 
-Append one row per operation and never rewrite old rows. `aquifer buy`, `sell` and
+Append one row per operation, on one line, and never rewrite old rows. `aquifer buy`, `sell` and
 `transfer` do it for you, after a preview and checks ([`CLI.md`](CLI.md)). Blank lines and lines starting with
 `#` are ignored.
 
@@ -195,7 +195,8 @@ reads.
 
 - **Orders**, transfers first:
   - kind (`transfer` or `contribution`), source and target ISIN and name, EUR amount;
-  - an estimate of the units, at the last known price.
+  - an estimate of the units, at the last known price;
+  - amounts are whole cents, and the contributions add up to the new cash.
 - **Every asset:** units, price and its date, value, money in transit, cost basis and
   unrealised gain, target, current and diluted weight, band, status, buy and sell, and final
   weight.

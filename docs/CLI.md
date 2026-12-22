@@ -95,7 +95,7 @@ Record this operation? [y/N]
 - a price per unit more than 5 % from the last known price, which is usually a typo;
 - a date older than the last operation;
 - an identical row already in the log;
-- for a loss, the two-month rule.
+- for a loss, the two-month rule; for a purchase, a recent sale of the same asset at a loss.
 
 **Safety of the file:**
 - Writes are atomic, take a lock, and leave the previous file as `ledger.csv.bak`.

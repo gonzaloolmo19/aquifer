@@ -24,6 +24,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Final, Literal
 
+from pydantic import ValidationError
+
 from aquifer.contracts.plan import AssetSpec, Plan, PriceSourceName
 from aquifer.contracts.prices import PriceQuote
 from aquifer.sources import ft, justetf, yahoo
@@ -199,6 +201,9 @@ def update_prices(
                 break
             except SourceError as err:
                 errors.append(f"{name}: {err}")
+            except ValidationError as err:  # a price of 0, for instance
+                detail = "; ".join(f"{e['msg']}, got {e['input']!r}" for e in err.errors())
+                errors.append(f"{name}: unusable price ({detail})")
         if new is None:
             changes.append(PriceChange(spec, old, None, "failed", "; ".join(errors)))
         else:

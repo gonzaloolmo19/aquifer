@@ -1,6 +1,6 @@
 # Known issues
 
-Register of known problems, approximations and open questions in the Phase 1 engine.
+Register of known problems, approximations and open questions, from the engine to the bot.
 Research-correctness issues come first. Sources are listed in [`references.md`](references.md).
 
 **Severity**
@@ -411,6 +411,8 @@ Simulated (2026-12-17, `docs/RESEARCH.md`): putting the whole monthly contributi
 underweight asset costs 0.01 bp per year more than splitting it, so one order is enough.
 Deferred (2026-12-18, user decision): minimum orders, minimum fund purchases and whole units or
 shares stay out of Phase 1 to keep the model simple. Whole ETF shares need prices (Phase 3).
+Partly solved (2026-12-22): the orders of a recommendation are whole cents that add up to the
+contribution, and those under a cent are dropped. The engine still works with exact amounts.
 
 ### M4 — Sales-off mode levels absolute shortfalls · Low · By design
 When cash cannot cure every low breach, it equalises the gaps in weight units. A large and a
@@ -540,8 +542,9 @@ sequential policy.
 `rebalance.py` imports `_as_vector` and `_validate` from `waterfilling.py`. Move them to a shared
 `_validation.py` module.
 
-### N5 — Tested only on Python 3.14 · Low · Open
-The spec targets Python ≥ 3.11, but the local venv runs 3.14. There is no CI matrix.
+### N5 — Tested only on Python 3.14 · Low · **Fixed**
+The spec targets Python ≥ 3.11, but the local venv runs 3.14.
+**Resolution (2026-12-20):** the CI runs the tests and `mypy` on 3.11 to 3.14.
 
 ### N6 — `compute_bands` loops in Python · Low · By design
 O(n) Python-level calls to `calculate_leland_band`. This is negligible at portfolio sizes;
@@ -701,6 +704,83 @@ leaves only a race of milliseconds. Avoid writing from two machines at once.
   when a plan loads and ISINs otherwise. The MCP tools say the plan is still the template
   and point the agent to `guide("plan")` and `check_plan`.
 - Found by Hermes (2026-12-20).
+
+### N28 — A line break in a note damaged the log on `undo` · High · **Fixed**
+- **Where:** `aquifer.io.remove_last_operation`, `Operation.note`.
+- **Problem:** a note with a line break takes two lines of `ledger.csv`. `undo` deleted only
+  the last one and left an open quote behind. The next operation recorded was then read as
+  part of that note: it disappeared from the portfolio **without any error**. An agent
+  writing notes through MCP could trigger it.
+- **Fix (2026-12-22):** notes are kept on one line. `undo` removes every line of the row, for
+  logs written by hand. Lines are counted as the CSV reader counts them.
+
+### N29 — One unusable quote or cut connection stopped the whole price update · Medium · **Fixed**
+- **Problem:** a source that answered with a price of 0 raised a validation error, and an
+  answer cut half way raised `IncompleteRead`. Neither was a `SourceError`, so no asset was
+  updated, against the promise that a broken source only affects its own assets.
+- **Fix (2026-12-22):** both are failures of that asset. The next source is tried, and the
+  stored price stays.
+
+### N30 — An unexpected error in a scheduled task stopped the bot · Medium · **Fixed**
+- **Problem:** the main loop only survived Telegram errors. A cut answer from a price site
+  (N29), or a plan saved in another encoding (N34), ended the process: no more reminders,
+  and no message saying so.
+- **Fix (2026-12-22):** the error is logged, reported once in the chat, and the bot goes on.
+
+### N31 — A network failure at the wrong moment misled the bot's user · High · **Fixed**
+An update is read again when the answer to it cannot be sent, and it was then **processed**
+again. Three consequences, all reproduced:
+- the figures typed for one order in the guided recording were also taken for the **next
+  asset**;
+- an operation already recorded was reported as "this preview has expired", an invitation to
+  record it twice;
+- when Telegram refused to acknowledge an old button press, *Confirm* did nothing.
+
+**Fix (2026-12-22):** what an update did is not repeated, only its answer is sent again. The
+acknowledgement is cosmetic and its failure is ignored. The answer waiting is kept in memory,
+so a restart at that very moment still loses it; the log is never written twice.
+
+### N32 — `1.040` EUR was read as 1.04 in the chat · Medium · **Fixed**
+- **Problem:** `/recomendar 1.000` advised where to put 1 EUR. A first purchase, with no known
+  price to compare with, was recorded with a cost a thousand times too small.
+- **Fix (2026-12-22):** in an amount of EUR, groups of three digits are thousands, with a dot
+  or a comma. Units still read `5.263` as a decimal, since three decimals are normal there.
+  The CLI is unchanged: a dot is always the decimal mark.
+
+### N33 — The weekly check said nothing about a price that stopped changing · Medium · **Fixed**
+- **Problem:** if a source keeps answering with the same old quote (a merged fund, a closed
+  listing), the update is "unchanged", not a failure. The check stayed silent for ever while
+  the decisions used a dead price.
+- **Fix (2026-12-22):** an asset held whose price is older than `max_price_age_days` needs
+  attention (`Report.stale_prices`).
+
+### N34 — A file that is not UTF-8 was not reported as such · Low · **Fixed**
+A plan with accents saved as Latin-1 gave a bare decoding error, and stopped the bot (N30).
+It is now an `InputError` with the file and line.
+
+### N35 — A new plan without operations was treated as an error · Medium · **Fixed**
+- **Problem:** with a real plan and nothing recorded yet, `status` and the weekly check failed
+  with "weights are undefined", so Hermes would have sent an error every Monday (N27 only
+  covered the template). A first plan without `[contribution]`, which is optional, was
+  **rejected** by `plan check` and `plan apply`.
+- **Fix (2026-12-22):** `EmptyPortfolioError`. `status` says what to do next, the check stays
+  silent, and such a plan is tried with a nominal amount.
+
+### N36 — A transfer could be advised out of money still in transit · Low · **Fixed** (warning)
+Money in transit counts in its destination fund, so the engine can ask to move it on before
+it arrives. The recommendation now says how much is really there. The engine itself does not
+know about settlement.
+
+### N37 — Buying back after a sale at a loss went unnoticed · Low · **Fixed** (warning)
+- **Problem:** the two-month rule (one year for funds; art. 33.5 LIRPF) was only recalled when
+  selling. The next contribution often goes to the asset just sold, which defers the loss.
+- **Fix (2026-12-22):** a recommendation or a purchase inside the window carries a warning.
+  The tax figures still ignore the rule, and purchases **before** the sale are not checked.
+
+### N38 — With several chats, an outage can repeat a scheduled message · Low · Open
+`Bot._broadcast` writes to one chat after another. If Telegram fails half way, the task stays
+due and the first chats get the message again. Harmless with one chat.
+
 ### N19 — A guided recording in progress is lost on restart · Low · By design
 The bot keeps the offers of orders in `bot_state.json`, so the *I've executed these* button
 survives a restart. The conversation itself, meaning the step reached and the answers given,

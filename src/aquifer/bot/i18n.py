@@ -23,6 +23,8 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "action_none": "✅ Nothing to do: every asset is inside its band.",
         "action_transfer": "🔁 A transfer between funds is due: /recommend 0",
         "action_wait": "⏳ Outside a band, but only new money can fix it: /recommend",
+        "nothing_held": "Nothing is held yet. Record your positions with /buy, or see the first "
+                        "orders with /recommend EUR.",
         "next_contribution": "Next contribution: {amount} EUR.",
         # recommendation
         "rec_head": "📅 Contribution of {amount} EUR · {date}",
@@ -46,6 +48,8 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "prices_summary": "💶 Prices: {updated} updated, {unchanged} unchanged.",
         "price_failed": "❗ No new price for {label}: {detail}",
         "price_kept": "❗ New price of {label} held back: {detail}",
+        "stale_price": "❗ The price of {label} has not changed since {date}: check that the asset "
+                       "still exists and its price source.",
         "price_older": "the source has {new}, older than the stored {old}",
         "price_jump": "{price} moves {change} since {date}; check it before accepting",
         "accept_prices": "Accept the new prices",
@@ -144,6 +148,8 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "status_transit": "   incl. {amount} € en tránsito",
         "action_none": "✅ Nada que hacer: todos los activos están dentro de su banda.",
         "action_transfer": "🔁 Toca un traspaso entre fondos: /recomendar 0",
+        "nothing_held": "Aún no hay nada en cartera. Registra tus posiciones con /compra, o mira "
+                        "las primeras órdenes con /recomendar EUROS.",
         "action_wait": "⏳ Fuera de banda, pero solo el dinero nuevo puede corregirlo: /recomendar",
         "next_contribution": "Próxima aportación: {amount} €.",
         "rec_head": "📅 Aportación de {amount} € · {date}",
@@ -165,6 +171,8 @@ MESSAGES: Final[dict[Language, dict[str, str]]] = {
         "prices_summary": "💶 Precios: {updated} actualizados, {unchanged} sin cambios.",
         "price_failed": "❗ Sin precio nuevo para {label}: {detail}",
         "price_kept": "❗ Precio nuevo de {label} retenido: {detail}",
+        "stale_price": "❗ El precio de {label} no cambia desde el {date}: comprueba que el activo "
+                       "sigue existiendo y su fuente de precios.",
         "price_older": "la fuente tiene el {new}, anterior al guardado del {old}",
         "price_jump": "{price} supone un {change} desde el {date}; compruébalo antes de aceptarlo",
         "accept_prices": "Aceptar los precios nuevos",

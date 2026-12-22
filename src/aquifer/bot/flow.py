@@ -35,6 +35,7 @@ __all__ = [
     "AnswerError",
     "Step",
     "looks_like_date",
+    "parse_amount",
     "parse_answer",
     "parse_date",
     "parse_number",
@@ -110,6 +111,21 @@ def parse_number(text: str) -> float:
     return float(raw)
 
 
+def parse_amount(text: str) -> float:
+    """An amount of EUR: like :func:`parse_number`, but ``1.040`` is one thousand and forty.
+
+    An amount has two decimals at most, so groups of three digits are thousands, with
+    either mark. Units often have three decimals or more, and are read as such.
+
+    Raises:
+        ValueError: Not a positive finite number.
+    """
+    raw = text.strip()
+    if re.fullmatch(r"[1-9]\d{0,2}(\.\d{3})+|[1-9]\d{0,2}(,\d{3})+", raw):
+        raw = raw.replace(".", "").replace(",", "")
+    return parse_number(raw)
+
+
 def parse_date(text: str) -> dt.date:
     """``YYYY-MM-DD`` or ``DD/MM/YYYY``.
 
@@ -146,9 +162,9 @@ def parse_answer(plan: Plan, step: Step, text: str, today: dt.date) -> Operation
     if not 1 <= len(words) <= expected:
         raise AnswerError(f"answer_{step.kind}")
     numbers = []
-    for word in words:
+    for word, parse in zip(words, (parse_number, parse_amount)):  # units, then EUR
         try:
-            numbers.append(parse_number(word))
+            numbers.append(parse(word))
         except ValueError:
             raise AnswerError("bad_number", word) from None
     units = numbers[0]

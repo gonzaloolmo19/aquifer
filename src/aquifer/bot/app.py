@@ -41,6 +41,7 @@ from aquifer.bookkeeping import (
 from aquifer.bot.flow import (
     AnswerError,
     Step,
+    parse_amount,
     parse_answer,
     parse_date,
     parse_number,
@@ -82,6 +83,7 @@ from aquifer.io import (
 from aquifer.schedule import due_jobs
 from aquifer.sources import Getter, update_prices, with_jumps_accepted
 from aquifer.tasks import run_task
+from aquifer.valuation import EmptyPortfolioError
 from aquifer.workspace import Workspace
 
 __all__ = [
@@ -223,6 +225,8 @@ class Bot:
         self.state = load_state(ws.state)
         self.pending: dict[str, _Pending] = {}
         self.sessions: dict[int, _Session] = {}
+        # What an update was answered with, until Telegram accepts it: (update id, send).
+        self._unsent: tuple[object, Callable[[], None]] | None = None
 
     # ------------------------------------------------------------------ main loop
 
@@ -256,7 +260,7 @@ class Bot:
                 self.handle(update)
             except TelegramError as err:
                 if err.retry:
-                    raise  # handled again after the pause; nothing was written twice
+                    raise  # read again after the pause: only the answer is repeated
                 log.warning("Telegram refused an answer: %s", err)
             except Exception:  # one bad update must not stop the bot
                 log.exception("failed to handle an update")
@@ -289,8 +293,15 @@ class Bot:
     def _run_job(self, job: Job, today: dt.date) -> None:
         try:
             report = run_task(job.task, self.ws, today, self.get, pause=self.pause)
+        except EmptyPortfolioError:
+            log.info("%s: nothing is held yet", job.task)
+            return
         except (InputError, OperationError, ValueError, OSError) as err:
             self._broadcast(_Reply(self._error(err)))
+            return
+        except Exception as err:  # a fault of aquifer: say it once per slot and stay alive
+            log.exception("the scheduled task %s failed", job.task)
+            self._broadcast(_Reply(self._error(RuntimeError(f"{type(err).__name__}: {err}"))))
             return
         if job.task == "check" and not report.needs_attention:
             log.info("check: nothing needs attention")
@@ -320,9 +331,17 @@ class Bot:
     # ------------------------------------------------------------------ updates
 
     def handle(self, update: dict[str, Any]) -> None:
-        """Answer one update from Telegram."""
+        """Answer one update from Telegram.
+
+        An update is read again when the network fails while answering it. What it asked for
+        is already done by then, so only the answer is sent again.
+        """
+        key = update.get("update_id")
+        if self._unsent is not None and self._unsent[0] == key:
+            self._deliver(key, self._unsent[1])
+            return
         if "callback_query" in update:
-            self._button(update["callback_query"])
+            self._button(key, update["callback_query"])
             return
         message = update.get("message") or {}
         chat = (message.get("chat") or {}).get("id")
@@ -339,11 +358,25 @@ class Bot:
                     reply = self._answer(chat, session, text)
                 except (InputError, OperationError, ValueError) as err:
                     reply = _Reply(self._error(err))
-                self._send(chat, reply)
             else:
-                self._send(chat, _Reply(t(self.lang, "unknown_command")))
-            return
-        self._send(chat, self.command(chat, text))
+                reply = _Reply(t(self.lang, "unknown_command"))
+        else:
+            reply = self.command(chat, text)
+        self._deliver(key, lambda: self._send(chat, reply))
+
+    def _deliver(self, key: object, send: Callable[[], None]) -> None:
+        """Send the answer to update ``key``, remembering it until Telegram accepts it."""
+        self._unsent = (key, send)
+        send()
+        self._unsent = None
+
+    def _ack(self, query: dict[str, Any], text: str | None = None) -> None:
+        """Stop the spinner of a pressed button. Cosmetic: Telegram refuses it for a button
+        pressed a while ago, and that must not undo what the button does."""
+        try:
+            self.api.answer(query["id"], text)
+        except TelegramError as err:
+            log.info("button not acknowledged: %s", err)
 
     def command(self, chat: int, text: str) -> _Reply:
         """The reply to a command line such as ``/buy world 3,5 1040``."""
@@ -358,6 +391,8 @@ class Bot:
         except _Usage as err:
             key = str(err)
             return _Reply(t(self.lang, key) if key.startswith("usage_") else key)
+        except EmptyPortfolioError:
+            return _Reply(t(self.lang, "nothing_held"))
         except (InputError, OperationError, ValueError, KeyError) as err:
             return _Reply(self._error(err))
 
@@ -375,7 +410,7 @@ class Bot:
         if what == "recommend":
             cash = None
             if args:
-                cash = 0.0 if re.fullmatch(r"0+([.,]0*)?", args[0]) else self._amount(args[0])
+                cash = 0.0 if re.fullmatch(r"0+([.,]0*)?", args[0]) else self._euros(args[0])
             plan, rec = self._recommendation(cash)
             reply = _Reply(render_recommendation(self.lang, rec, plan))
             self._offer_orders(reply, rec.orders, chat)
@@ -398,7 +433,7 @@ class Bot:
         in_eur = len(words) < len(args) or (len(words) == 2 and words[1].endswith("€"))
         if len(words) != 2:
             raise _Usage("usage_tax")
-        value = self._amount(words[1].rstrip("€"))
+        value = (self._euros if in_eur else self._amount)(words[1].rstrip("€"))
         plan = load_plan(self.ws.plan)
         ops = load_ledger(self.ws.ledger).operations
         prices = load_prices(self.ws.prices) if self.ws.prices.exists() else ()
@@ -418,6 +453,12 @@ class Bot:
     def _amount(self, text: str) -> float:
         try:
             return parse_number(text)
+        except ValueError:
+            raise _Usage(t(self.lang, "bad_number", text=text)) from None
+
+    def _euros(self, text: str) -> float:
+        try:
+            return parse_amount(text)
         except ValueError:
             raise _Usage(t(self.lang, "bad_number", text=text)) from None
 
@@ -455,7 +496,7 @@ class Bot:
                 raise _Usage(f"usage_{what}")
             kind: OperationKind = "buy" if what == "buy" else "sell"
             return make_operation(plan, kind, args[0], self._amount(args[1]),
-                                  self._amount(args[2]), date)
+                                  self._euros(args[2]), date)
         if not args or args[0].lower() not in _OUT | _IN:
             raise _Usage("usage_transfer")
         direction, rest = args[0].lower(), args[1:]
@@ -463,7 +504,7 @@ class Bot:
             if len(rest) != 4:
                 raise _Usage("usage_transfer")
             return make_operation(plan, "transfer_out", rest[0], self._amount(rest[2]),
-                                  self._amount(rest[3]), date, counterparty=rest[1])
+                                  self._euros(rest[3]), date, counterparty=rest[1])
         if len(rest) not in (2, 3):
             raise _Usage("usage_transfer")
         target, units = rest[0], self._amount(rest[1])
@@ -633,7 +674,8 @@ class Bot:
         except LedgerError as err:
             raise ledger.locate(err) from None
 
-    def _flow_button(self, query: dict[str, Any], chat: int, action: str, data: str) -> None:
+    def _flow_button(self, key: object, query: dict[str, Any], chat: int, action: str,
+                     data: str) -> None:
         """Buttons of the guided recording: start, skip a step, cancel."""
         message = query.get("message") or {}
         if action in ("go", "ar"):
@@ -642,42 +684,45 @@ class Bot:
                     offer = (self.state.get("offers") or {}).get(data)
                     if (offer is None or self._expired(offer.get("expires"), self.clock())
                             or offer.get("chat") not in (0, chat)):
-                        self.api.answer(query["id"], t(self.lang, "expired"))
+                        self._ack(query, t(self.lang, "expired"))
                         return
                     orders = [OrderAdvice.model_validate(o) for o in offer["orders"]]
                     steps, token = steps_for_orders(orders), data
                 else:
                     steps, token = self._arrivals(), None
                     if not steps:
-                        self.api.answer(query["id"], t(self.lang, "flow_no_arrivals"))
+                        self._ack(query, t(self.lang, "flow_no_arrivals"))
                         return
                 reply = self._start(chat, steps, token)
             except (InputError, OperationError, ValueError) as err:
                 reply = _Reply(self._error(err))
-            self.api.answer(query["id"])
-            self._send(chat, reply)
+            self._ack(query)
+            self._deliver(key, lambda: self._send(chat, reply))
             return
         token, _, position = data.partition(":")
         session = self.sessions.get(chat)
         if (session is None or session.token != token or session.expires < self.clock()
                 or (action == "sk" and position != str(session.position))):
-            self.api.answer(query["id"], t(self.lang, "expired"))
+            self._ack(query, t(self.lang, "expired"))
             return
-        self.api.answer(query["id"])
+        self._ack(query)
         message_id = message.get("message_id")
         if action == "cx":
             del self.sessions[chat]
             if isinstance(message_id, int):
-                self.api.edit(chat, message_id, t(self.lang, "cancelled"))
+                self._deliver(key, lambda: self.api.edit(chat, message_id,
+                                                         t(self.lang, "cancelled")))
             return
         if isinstance(message_id, int):
             self.api.edit(chat, message_id, f"{message.get('text', '')}\n\n⏭")
+        plan = load_plan(self.ws.plan)
         session.position += 1
-        self._send(chat, self._next(chat, session, load_plan(self.ws.plan)))
+        following = self._next(chat, session, plan)
+        self._deliver(key, lambda: self._send(chat, following))
 
     # ------------------------------------------------------------------ buttons
 
-    def _button(self, query: dict[str, Any]) -> None:
+    def _button(self, key: object, query: dict[str, Any]) -> None:
         message = query.get("message") or {}
         chat = (message.get("chat") or {}).get("id")
         if chat not in self.chats:
@@ -685,15 +730,15 @@ class Bot:
             return
         action, _, token = str(query.get("data", "")).partition(":")
         if action in ("go", "ar", "sk", "cx"):
-            self._flow_button(query, chat, action, token)
+            self._flow_button(key, query, chat, action, token)
             return
         pending = self.pending.pop(token, None)
         if pending is not None and pending.expires < self.clock():
             pending = None
         if pending is None or pending.chat_id not in (0, chat):
-            self.api.answer(query["id"], t(self.lang, "expired"))
+            self._ack(query, t(self.lang, "expired"))
             return
-        self.api.answer(query["id"])
+        self._ack(query)
         if action != "ok":
             outcome = t(self.lang, "cancelled")
         else:
@@ -702,10 +747,14 @@ class Bot:
             except (InputError, OperationError, ValueError) as err:
                 outcome = self._error(err)
         message_id = message.get("message_id")
-        if isinstance(message_id, int):
-            self.api.edit(chat, message_id, f"{pending.text}\n\n{outcome}")
-        else:
-            self.api.send(chat, outcome)
+        result = f"{pending.text}\n\n{outcome}"
+
+        def tell() -> None:
+            if isinstance(message_id, int):
+                self.api.edit(chat, message_id, result)
+            else:
+                self.api.send(chat, outcome)
+        self._deliver(key, tell)
 
     def _apply(self, pending: _Pending) -> str:
         if pending.action == "record":

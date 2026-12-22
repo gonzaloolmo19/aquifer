@@ -12,7 +12,7 @@ import datetime as dt
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from aquifer.advice import recommend
 from aquifer.contracts.ledger import Operation
@@ -21,8 +21,13 @@ from aquifer.contracts.prices import PriceQuote
 from aquifer.contracts.recommendation import Recommendation
 from aquifer.holdings import LedgerError
 from aquifer.io import InputError, load_plan, parse_plan
+from aquifer.valuation import EmptyPortfolioError
 
 __all__ = ["PlanCheck", "check_plan", "current_plan", "plan_changes"]
+
+
+#: EUR used to try a plan when nothing is held and it names no contribution.
+TRIAL_CASH: Final = 1_000.0
 
 
 def current_plan(path: Path) -> Plan | None:
@@ -125,8 +130,13 @@ def check_plan(
         text = plan.named(text)
         return current.named(text) if current is not None else text
 
+    rec: Recommendation | None
     try:
-        rec = recommend(plan, operations, prices, today)
+        try:
+            rec = recommend(plan, operations, prices, today)
+        except EmptyPortfolioError:  # nothing held, no usual contribution: no orders to show
+            recommend(plan, operations, prices, today, TRIAL_CASH)  # but a band may collapse
+            rec = None
     except LedgerError as err:
         return PlanCheck(plan, (named(f"the operations log has a problem: {err.detail}"),),
                          changes, None)

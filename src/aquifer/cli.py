@@ -77,6 +77,7 @@ from aquifer.sources import DEFAULT_MAX_JUMP, Getter, PriceUpdate, http_get, upd
 from aquifer.planning import check_plan, current_plan
 from aquifer.service import Service
 from aquifer.tasks import run_task
+from aquifer.valuation import EmptyPortfolioError
 from aquifer.workspace import (
     Workspace,
     init_workspace,
@@ -314,6 +315,10 @@ def _status(args: argparse.Namespace) -> int:
         rec = recommend(plan, ledger.operations, prices, as_of, cash_inflow=0.0)
     except LedgerError as err:
         raise ledger.locate(err) from None
+    except EmptyPortfolioError:
+        print("Nothing is held yet. Record your positions with `aquifer buy`, or see the first "
+              "orders with `aquifer recommend AMOUNT`.")
+        return 0
     print(_named(plan, format_status(rec, plan)))
     if plan_changed(ws):
         print("\n" + PLAN_CHANGED)
@@ -399,7 +404,10 @@ def _notify(args: argparse.Namespace, get: Getter | None = None) -> int:
         api = Telegram(_token(config), post=telegram_post)
         chats = _chats(config)
     fetcher = None if args.no_fetch else (get if get is not None else http_get)
-    report = run_task(args.task, ws, config.now().date(), fetcher, pause=FETCH_PAUSE)
+    try:
+        report = run_task(args.task, ws, config.now().date(), fetcher, pause=FETCH_PAUSE)
+    except EmptyPortfolioError:
+        return 0                  # nothing held and nothing to invest: no reminder either
     if args.task == "check" and not report.needs_attention and not args.always:
         return 0
     text = render_report(args.lang or config.telegram.language, report)

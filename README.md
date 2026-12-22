@@ -40,7 +40,7 @@ Orders:
   the centre. ETFs are never sold to rebalance; a large drift is reported as an alert.
 - **Bookkeeping from an append-only log.** Holdings, FIFO lots, realised gains and money in
   transit are all derived from `ledger.csv`, never typed in. `aquifer tax` estimates the
-  Spanish tax of a sale before you make it, including the two-month loss rule.
+  Spanish tax of a sale before you make it, and warns about the two-month loss rule.
 - **Prices without API keys.** Prices come from public pages (Financial Times, justETF).
   A new price is stored only after sanity checks, and large jumps wait for confirmation.
 - **Three ways in:**

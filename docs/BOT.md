@@ -16,7 +16,8 @@ Both use the same data folder as the CLI ([`CLI.md`](CLI.md)) and the same two t
 - **check**: refresh the prices; write only if something needs attention:
   - a transfer between funds is due now;
   - a large drift that only a taxable sale would fix ([`TAX.md`](TAX.md));
-  - a price that could not be fetched, or a new price held back for a large move;
+  - a price that could not be fetched, that stopped changing (older than
+    `max_price_age_days`), or a new price held back for a large move;
   - a transfer in transit for too long.
 
 ## Setting up the bot
@@ -110,6 +111,7 @@ Telegram menu shows the ones of your language.
 
 - Assets are named by their alias or ISIN, as in the CLI.
 - Numbers take a dot or a comma for decimals: `3,5`, `1.040,50` and `1040.50` all work.
+  In an amount of EUR, `1.040` is one thousand and forty; in units, `5.263` is a decimal.
 - Dates are `2026-12-01` or `1/12/2026`; without one, today.
 
 **Nothing is written without a button.** An operation, an undo, or a held-back price is

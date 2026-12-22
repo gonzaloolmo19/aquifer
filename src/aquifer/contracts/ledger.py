@@ -9,7 +9,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from aquifer.contracts.common import Contract, Isin
 
@@ -38,7 +38,7 @@ class Operation(Contract):
             ``transfer_in``, where the cost is inherited.
         counterparty: For ``transfer_out``, the destination fund. For
             ``transfer_in``, the source fund. Empty otherwise.
-        note: Free text.
+        note: Free text, kept on one line (line breaks become spaces).
     """
 
     date: dt.date
@@ -48,6 +48,12 @@ class Operation(Contract):
     amount: float | None = Field(default=None, gt=0.0)
     counterparty: Isin | None = None
     note: str = ""
+
+    @field_validator("note")
+    @classmethod
+    def _one_line(cls, value: str) -> str:
+        # The log is edited by hand and by line: a row must never span two of them.
+        return " ".join(value.split())
 
     @model_validator(mode="after")
     def _fields_match_kind(self) -> Operation:

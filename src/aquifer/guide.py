@@ -126,7 +126,9 @@ Spanish income tax on savings, as aquifer models it (an estimate, not tax advice
   50,000, 23 % to 200,000, 27 % to 300,000, 30 % above. estimate_sale counts what was
   already realised this year, so the same sale can cost more in December.
 - Losses offset gains of the same year. A loss does not count if units of the same asset are
-  bought within two months before or after the sale (one year for unlisted funds).
+  bought within two months before or after the sale (one year for unlisted funds). A
+  recommendation or a buy inside that window after a sale at a loss carries a warning; the
+  tax figures do not include the rule.
 - Fund-to-fund transfers (traspasos) are not taxed: the units keep their original cost and
   date. That is why aquifer rebalances funds with transfers and never sells ETFs to
   rebalance.
@@ -157,7 +159,8 @@ Reminders are sent by a scheduler, never by the agent on its own.
 it with --stdout:
 - recommend: refresh prices, then the orders for the plan's usual contribution.
 - check: refresh prices; prints nothing unless something needs attention (a transfer due, a
-  large drift, a price that failed or was held back, a transfer in transit over 10 days).
+  large drift, a price that failed, was held back or stopped changing, a transfer in
+  transit over 10 days). It also stays silent while nothing is held yet.
 - Options: --stdout, --no-fetch (stored prices), --always (check: also when all is fine),
   --lang en|es. Exit code 2 on an error.
 

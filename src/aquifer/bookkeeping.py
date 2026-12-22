@@ -30,7 +30,12 @@ from aquifer.contracts.ledger import Operation, OperationKind
 from aquifer.contracts.plan import Plan
 from aquifer.contracts.prices import PriceQuote
 from aquifer.holdings import UNIT_TOL, Holdings, LedgerError, replay
-from aquifer.tax import estimate_sale, incremental_tax
+from aquifer.tax import (
+    LOSS_WINDOW_MONTHS,
+    estimate_sale,
+    incremental_tax,
+    repurchase_blocks_loss,
+)
 from aquifer.valuation import check_operations, latest_prices
 
 __all__ = [
@@ -216,6 +221,14 @@ def preview(
             "the money counts as in transit until the transfer in is recorded "
             "(aquifer transfer in)"
         )
+    if op.kind == "buy":
+        kind = plan.asset(op.isin).kind
+        sold = repurchase_blocks_loss(before.disposals, op.isin, kind, op.date)
+        if sold is not None:
+            warnings.append(
+                f"{op.isin} was sold at a loss on {sold}: buying it within "
+                f"{LOSS_WINDOW_MONTHS[kind]} months defers that loss (art. 33.5 LIRPF)"
+            )
     if op.kind == "sell" and gain is not None and gain < 0.0:
         warnings.append(
             "a loss only counts if no units of the same asset are bought within two months "
