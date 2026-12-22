@@ -43,6 +43,21 @@ It was built for an investor in Spain, where moving money between investment fun
   - an MCP server, so AI agents can use it. Writing takes two steps: a preview, then
     your confirmation.
 
+## From the phone
+
+The Telegram bot sends the monthly reminder, records what you bought and answers questions.
+This is the real bot, running on the fictitious data in [`examples/`](examples):
+
+<img src="docs/media/telegram.gif" width="420" alt="Telegram: /recommend sends 500 EUR to the small cap ETF; after &quot;I've executed these&quot; the bot asks what was bought and records it; /status shows the new weights; /withdraw 5000 says what to sell">
+
+## From an AI agent
+
+The MCP server lets an agent use aquifer in your own words, and nothing is written before you
+say yes. A real session of Claude Code on the same data, in a minimal chat window
+([`scripts/agent_demo.py`](scripts/agent_demo.py)) and with the waits cut:
+
+![An agent asked for 5,000 EUR calls plan_withdrawal and says what to sell; told about a purchase, it previews it, asks, and records it after a yes](docs/media/mcp.gif)
+
 ## Why trust the numbers
 
 The design was measured before it was built:

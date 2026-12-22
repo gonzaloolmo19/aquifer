@@ -12,7 +12,7 @@ Set TypingSpeed 55ms
 Set Framerate 20
 
 Hide
-Type "PS1='$ '; clear"
+Type `PS1='\[\e[1;35m\]❯\[\e[0m\] '; clear`
 Enter
 Sleep 500ms
 Show
