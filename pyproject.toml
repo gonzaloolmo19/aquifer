@@ -11,7 +11,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "Gonzalo Olmo Fernández" }]
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26", "pydantic>=2.7"]
+dependencies = ["numpy>=1.26", "pydantic>=2.7", "tzdata; sys_platform == 'win32'"]
 keywords = ["portfolio", "rebalancing", "index funds", "etf", "personal finance", "mcp", "telegram-bot"]
 classifiers = [
     "Development Status :: 4 - Beta",
