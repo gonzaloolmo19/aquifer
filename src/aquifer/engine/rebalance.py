@@ -182,14 +182,13 @@ from typing import Final, Literal
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from aquifer.engine._validation import WEIGHT_SUM_TOL, as_vector, validate_inputs
 from aquifer.engine.leland import (
     DEFAULT_TRACKING_AVERSION,
     effective_costs,
     impulse_band,
 )
 from aquifer.engine.waterfilling import (
-    _as_vector,
-    _validate,
     solve_capped_waterfilling,
     solve_grouped_waterfilling,
 )
@@ -208,9 +207,6 @@ __all__ = [
 FloatArray = NDArray[np.float64]
 BoolArray = NDArray[np.bool_]
 IntArray = NDArray[np.int64]
-
-#: Tolerance on unit-sum constraints of weight vectors.
-WEIGHT_SUM_TOL: Final[float] = 1e-9
 
 #: Group label of a locked asset (never sold; only receives new cash).
 LOCKED: Final[int] = -1
@@ -440,8 +436,8 @@ def compute_bands(
         CollapsedBandError: A band collapses and ``allow_zero_bands`` is off.
     """
     cfg = config if config is not None else RebalanceConfig()
-    w = _as_vector(weights_target, "weights_target")
-    k = _as_vector(costs, "costs")
+    w = as_vector(weights_target, "weights_target")
+    k = as_vector(costs, "costs")
     gid = _normalize_group_ids(group_ids, w.size)
     if w.shape != k.shape:
         raise ValueError("weights_target and costs must have the same shape")
@@ -470,7 +466,7 @@ def compute_bands(
     if cfg.buffer_ratio is not None:
         kappa = np.full(w.shape, cfg.buffer_ratio)
     if band_scale is not None:
-        scale = _as_vector(band_scale, "band_scale")
+        scale = as_vector(band_scale, "band_scale")
         if scale.shape != w.shape or not np.all(scale > 0.0):
             raise ValueError("band_scale must be > 0 with the same shape as the weights")
         outer = outer * scale
@@ -848,8 +844,8 @@ def minimal_internal_transfer(
         :math:`O(n \log n)` with one group; :math:`O(n^2)` in the grouped
         waterfilling otherwise.
     """
-    p = _as_vector(current_weights, "current_weights")
-    w_star = _as_vector(weights_target, "weights_target")
+    p = as_vector(current_weights, "current_weights")
+    w_star = as_vector(weights_target, "weights_target")
     if p.shape != w_star.shape:
         raise ValueError("current_weights and weights_target differ in shape")
     if np.any(p < 0.0) or np.any(w_star < 0.0):
@@ -922,7 +918,7 @@ def plan_rebalance(
             portfolio with no inflow (weights undefined).
     """
     cfg = config if config is not None else RebalanceConfig()
-    w, v, c = _validate(weights_target, current_values, cash_inflow)
+    w, v, c = validate_inputs(weights_target, current_values, cash_inflow)
     _require_sum(w, 1.0, "weights_target")
 
     total = math.fsum(v) + c

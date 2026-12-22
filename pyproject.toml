@@ -50,8 +50,9 @@ aquifer = ["py.typed"]
 testpaths = ["tests"]
 pythonpath = ["src"]
 addopts = "-ra --strict-markers"
-# Any numpy RuntimeWarning (division by zero, overflow, NaN) is a test failure.
-filterwarnings = ["error"]
+# Any numpy RuntimeWarning (division by zero, overflow, NaN) is a test failure. The notices
+# pytest plugins give about themselves are not: the machine may have plugins of its own.
+filterwarnings = ["error", "default::pytest.PytestDeprecationWarning"]
 
 [tool.mypy]
 plugins = ["pydantic.mypy"]

@@ -74,6 +74,8 @@ from typing import Final
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
+from aquifer.engine._validation import as_vector, validate_inputs
+
 __all__ = [
     "WaterfillingSolution",
     "compute_deficits",
@@ -84,9 +86,6 @@ __all__ = [
 ]
 
 FloatArray = NDArray[np.float64]
-
-#: Slack allowed on :math:`\sum w^* \le 1` (rounding errors in the weights).
-WEIGHT_SUM_TOL: Final[float] = 1e-9
 
 #: Relative slack allowed on :math:`\sum cap_i \ge B` in the capped solver.
 CAPACITY_TOL: Final[float] = 1e-12
@@ -109,44 +108,6 @@ class WaterfillingSolution:
     deficits: FloatArray
     nu: float | None
     saturated: bool
-
-
-def _as_vector(values: ArrayLike, name: str) -> FloatArray:
-    """Convert to a non-empty, finite 1-D ``float64`` vector or raise ``ValueError``."""
-    arr = np.asarray(values, dtype=np.float64)
-    if arr.ndim != 1:
-        raise ValueError(f"{name} must be a 1-D vector; got ndim={arr.ndim}")
-    if arr.size == 0:
-        raise ValueError(f"{name} must not be empty")
-    if not np.all(np.isfinite(arr)):
-        raise ValueError(f"{name} contains non-finite values")
-    return arr
-
-
-def _validate(
-    weights_target: ArrayLike, current_values: ArrayLike, cash_inflow: float
-) -> tuple[FloatArray, FloatArray, float]:
-    w = _as_vector(weights_target, "weights_target")
-    v = _as_vector(current_values, "current_values")
-    if w.shape != v.shape:
-        raise ValueError(
-            f"weights_target {w.shape} and current_values {v.shape} differ in shape"
-        )
-    if np.any(w < 0.0):
-        raise ValueError("weights_target must be non-negative (long-only portfolio)")
-    w_sum = math.fsum(w)
-    if w_sum <= 0.0:
-        raise ValueError("weights_target must have a strictly positive sum")
-    if w_sum > 1.0 + WEIGHT_SUM_TOL:
-        raise ValueError(f"sum(weights_target)={w_sum!r} exceeds 1")
-    if np.any(v < 0.0):
-        raise ValueError("current_values must be non-negative (no short positions)")
-    c = float(cash_inflow)
-    if not math.isfinite(c):
-        raise ValueError("cash_inflow must be finite")
-    if c < 0.0:
-        raise ValueError("cash_inflow must be >= 0 (the engine does not sell)")
-    return w, v, c
 
 
 def compute_deficits(
@@ -232,7 +193,7 @@ def waterfill(
     Complexity:
         :math:`O(n \log n)` time, :math:`O(n)` memory.
     """
-    w, v, c = _validate(weights_target, current_values, cash_inflow)
+    w, v, c = validate_inputs(weights_target, current_values, cash_inflow)
     n = w.size
 
     deficits = compute_deficits(w, v, c)
@@ -345,7 +306,7 @@ def solve_capped_waterfilling(
         ValueError: Invalid shapes or values, :math:`B < 0`, or
             :math:`\sum cap_i < B` (infeasible).
     """
-    d = _as_vector(deficits, "deficits")
+    d = as_vector(deficits, "deficits")
     cap = np.asarray(caps, dtype=np.float64)
     if cap.shape != d.shape:
         raise ValueError(f"caps {cap.shape} and deficits {d.shape} differ in shape")
@@ -460,7 +421,7 @@ def solve_grouped_waterfilling(
             (:math:`\sum L_G > B`, :math:`L_G > \sum_{i\in G} cap_i`, or
             :math:`B > \sum_G \min(U_G, \sum_{i\in G} cap_i)`).
     """
-    d = _as_vector(deficits, "deficits")
+    d = as_vector(deficits, "deficits")
     n = d.size
     cap = np.asarray(caps, dtype=np.float64)
     if cap.shape != d.shape:
