@@ -30,7 +30,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Final, Literal, TypeVar
 
-from pydantic import Field
+from pydantic import AwareDatetime, Field
 
 from aquifer.advice import recommend
 from aquifer.bookkeeping import (
@@ -306,7 +306,7 @@ class PendingWrite(Contract):
     """A change checked and waiting for ``confirm(token)``. Nothing is written yet."""
 
     token: str
-    expires: dt.datetime
+    expires: AwareDatetime  # JSON Schema's date-time needs the offset, and clients check it
     summary: str
     operations: tuple[Operation, ...]
     warnings: tuple[str, ...]
@@ -733,7 +733,7 @@ class Service:
         pending[token] = {"action": action, "expires": expires.isoformat(),
                           "question": question, **data}
         self._save_pending(pending)
-        return token, expires
+        return token, expires if expires.tzinfo is not None else expires.astimezone()
 
 
 def _expired(when: object, now: dt.datetime) -> bool:

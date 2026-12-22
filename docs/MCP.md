@@ -5,6 +5,8 @@ any client of the [Model Context Protocol](https://modelcontextprotocol.io). You
 your own words ("I bought 4.9 of world for 300 €", "how much tax if I sell half of scv?"),
 and the agent calls the tools below.
 
+![An agent asked for 5,000 EUR calls plan_withdrawal and says what to sell; told about a purchase, it previews it, asks, and records it after a yes](media/mcp.gif)
+
 - **Transport: stdio only.** The agent starts `aquifer mcp` itself and talks to it through
   standard input and output. No port is opened, so there is nothing to protect on the
   network. The agent and the data folder must be on the same machine, or in the same

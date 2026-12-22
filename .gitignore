@@ -17,3 +17,6 @@ private/
 *.bak
 *.lock
 *.tmp
+
+# Written when the README examples are run on examples/
+examples/plan.sha256

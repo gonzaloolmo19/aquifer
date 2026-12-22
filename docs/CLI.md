@@ -20,6 +20,9 @@ from the `AQUIFER_PLAN` environment variable, which `--plan` overrides. This let
 live in its own folder, for example one mounted read-only for an agent
 ([`MCP.md`](MCP.md)).
 
+In a terminal, the reports are coloured. Text sent to a file or another program has no colour
+codes, and setting the `NO_COLOR` environment variable turns colour off everywhere.
+
 ## First steps
 
 ```

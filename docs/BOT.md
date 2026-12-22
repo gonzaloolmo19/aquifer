@@ -20,6 +20,8 @@ Both use the same data folder as the CLI ([`CLI.md`](CLI.md)) and the same two t
     `max_price_age_days`), or a new price held back for a large move;
   - a transfer in transit for too long.
 
+<img src="media/telegram.gif" width="420" alt="Telegram: /recommend sends 500 EUR to the small cap ETF; after &quot;I've executed these&quot; the bot asks what was bought and records it; /status shows the new weights; /withdraw 5000 says what to sell">
+
 ## Setting up the bot
 
 1. **Create the bot.** In Telegram, talk to `@BotFather`, send `/newbot` and follow the

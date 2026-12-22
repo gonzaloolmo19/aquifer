@@ -1,7 +1,13 @@
 # aquifer
 
-**Where each monthly contribution should go, and when to rebalance, for a long-term
-portfolio of index funds and ETFs.**
+[![CI](https://github.com/gonzaloolmo19/aquifer/actions/workflows/ci.yml/badge.svg)](https://github.com/gonzaloolmo19/aquifer/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue)](LICENSE)
+
+**Where each monthly contribution should go, when to rebalance, and what to sell if you need
+cash, for a long-term portfolio of index funds and ETFs.**
+
+![Terminal: `aquifer recommend 500` sends the money to the small cap ETF, the asset furthest below its target; `aquifer withdraw 5000` raises 5,000 EUR paying 7.86 EUR of tax, against 191.00 or 164.20 EUR with simpler rules](docs/media/demo.gif)
 
 You write down what you want to hold and log what you buy. Each month aquifer tells you
 which asset gets the money. When something drifts too far, it tells you the smallest move
@@ -10,21 +16,6 @@ was executed.
 
 It was built for an investor in Spain, where moving money between investment funds
 (a *traspaso*) is tax-free and selling an ETF is taxed. The engine itself is generic.
-
-```
-$ aquifer recommend
-Recommendation for 2026-12-18   Portfolio: 46,747.12 EUR   New cash: 500.00
-
-Asset                              Value  Target  Weight  Diluted             Band  Status           Final
-----------------------------------------------------------------------------------------------------------
-Global equity index fund       24,890.00   50.0%   53.2%    52.7%  [ 43.7%, 56.3%]  ok               52.7%
-Emerging markets index fund     5,177.12   10.0%   11.1%    11.0%  [  6.3%, 13.7%]  ok               11.0%
-Euro bond index fund           10,980.00   25.0%   23.5%    23.2%  [ 19.6%, 30.4%]  ok               23.2%
-Small cap ETF                   5,700.00   15.0%   12.2%    12.1%  [ 10.7%, 19.3%]  ok               13.1%
-
-Orders:
-  contribution        500.00  -> Small cap ETF  (~5.2632 units)
-```
 
 ## What it does
 
@@ -52,6 +43,21 @@ Orders:
   - an MCP server, so AI agents can use it. Writing takes two steps: a preview, then
     your confirmation.
 
+## From the phone
+
+The Telegram bot sends the monthly reminder, records what you bought and answers questions.
+This is the real bot, running on the fictitious data in [`examples/`](examples):
+
+<img src="docs/media/telegram.gif" width="420" alt="Telegram: /recommend sends 500 EUR to the small cap ETF; after &quot;I've executed these&quot; the bot asks what was bought and records it; /status shows the new weights; /withdraw 5000 says what to sell">
+
+## From an AI agent
+
+The MCP server lets an agent use aquifer in your own words, and nothing is written before you
+say yes. A real session of Claude Code on the same data, in a minimal chat window
+([`scripts/agent_demo.py`](scripts/agent_demo.py)) and with the waits cut:
+
+![An agent asked for 5,000 EUR calls plan_withdrawal and says what to sell; told about a purchase, it previews it, asks, and records it after a yes](docs/media/mcp.gif)
+
 ## Why trust the numbers
 
 The design was measured before it was built:
@@ -61,9 +67,13 @@ The design was measured before it was built:
 - [`docs/WITHDRAW.md`](docs/WITHDRAW.md): what to sell when you need cash;
 - [`docs/SHIELD.md`](docs/SHIELD.md): a trend-following "crisis shield".
 
+![Bar chart of the simulated yearly loss of six ways of contributing: 2.00 basis points when each contribution is split by target weight, 0.37 when it goes below target first and nothing is ever rebalanced, 0.26 with aquifer](docs/media/policies.svg)
+
 The main finding is that sending each contribution to what is below target captures most
-of the value, and the remaining optimisations are worth fractions of a basis point. So the
-engine stays simple, and every formula cites its source.
+of the value, and the remaining optimisations are worth fractions of a basis point. Against
+the exact optimal policy, computed by dynamic programming for portfolios of three funds, the
+engine loses 0.02 basis points a year or less: 0.10 EUR on 50,000 EUR. So it stays simple,
+and every formula cites its source.
 
 Known limitations and open questions are listed in
 [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md). More than 2,000 tests cover the engine's
@@ -85,10 +95,15 @@ aquifer status
 aquifer recommend               # where this month's money goes
 ```
 
-To try it without your own data, use the example files:
+To try it without your own data, clone the repository and use the example files. Their prices
+are from December 2026, hence the fixed date:
 
 ```
-aquifer status --plan examples/plan.toml --ledger examples/ledger.csv --prices examples/prices.csv
+git clone https://github.com/gonzaloolmo19/aquifer && cd aquifer
+export AQUIFER_HOME=examples
+aquifer status --as-of 2026-12-17
+aquifer recommend 500 --as-of 2026-12-17
+aquifer withdraw 5000 --as-of 2026-12-17
 ```
 
 ## Documentation
@@ -100,7 +115,7 @@ aquifer status --plan examples/plan.toml --ledger examples/ledger.csv --prices e
 | [`docs/BOT.md`](docs/BOT.md) | The Telegram bot and scheduled reminders |
 | [`docs/MCP.md`](docs/MCP.md) | Using aquifer from an AI agent; one-message install for Hermes Agent |
 | [`docs/VISION.md`](docs/VISION.md) | Goals, phases and design decisions |
-| [`docs/RESEARCH.md`](docs/RESEARCH.md), [`TAX.md`](docs/TAX.md), [`SHIELD.md`](docs/SHIELD.md) | The studies behind the design |
+| [`docs/RESEARCH.md`](docs/RESEARCH.md), [`TAX.md`](docs/TAX.md), [`WITHDRAW.md`](docs/WITHDRAW.md), [`SHIELD.md`](docs/SHIELD.md) | The studies behind the design |
 | [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md) | Every known problem, approximation and open question |
 
 ## Project layout

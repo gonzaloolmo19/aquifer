@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="system-ui, -apple-system, 'Segoe UI', 'Noto Sans', sans-serif">
+<rect width="1280" height="640" fill="#11111b"/>
+<rect x="80" y="84" width="8" height="88" fill="#338ced"/>
+<text x="112" y="156" font-size="92" font-weight="700" fill="#efefef">aquifer</text>
+<text x="80" y="232" font-size="34" fill="#efefef">Where each contribution should go, and when to rebalance,</text>
+<text x="80" y="276" font-size="34" fill="#efefef">for a portfolio of index funds and ETFs</text>
+<rect x="80" y="320" width="1120" height="240" rx="12" fill="#1e1e2e"/>
+<text x="112" y="362" font-size="24" fill="#efefef" font-family="'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">$ aquifer withdraw 5000</text>
+<text x="112" y="397" font-size="24" fill="#a6adc8" font-family="'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">1. Sell 5,007.86 EUR of bonds</text>
+<text x="112" y="432" font-size="24" fill="#a6adc8" font-family="'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">2. Transfer 3,523.25 EUR, world → bonds</text>
+<text x="112" y="467" font-size="24" fill="#a6adc8" font-family="'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">3. Transfer 770.02 EUR, em → bonds</text>
+<text x="112" y="502" font-size="24" fill="#efefef" font-family="'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">Tax: 7.86 EUR</text>
+<text x="112" y="537" font-size="24" fill="#a6adc8" font-family="'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace">selling a bit of everything: 164.20 EUR</text>
+</svg>
