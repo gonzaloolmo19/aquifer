@@ -6,6 +6,7 @@ Skipped when the optional extra (``aquifer[mcp]``) is not installed.
 from __future__ import annotations
 
 import os
+import re
 import sys
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -90,6 +91,9 @@ def test_an_agent_records_after_confirming(home: Path) -> None:
     pending, done, before = run(home, body)
     assert before == 4 and ops(home) == 6
     assert "To record:" in pending.structured_content["summary"]
+    # RFC 3339, as the tool's schema promises: Claude Code rejects a time without its offset.
+    assert re.search(r"T\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)$",
+                     pending.structured_content["expires"])
     assert done.structured_content["operations_written"] == 2
 
 

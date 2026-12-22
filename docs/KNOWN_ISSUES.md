@@ -649,6 +649,14 @@ the shell scripts of the Hermes installation. It passes.
 Found by that job: Windows has no time zone database, so `Europe/Madrid` was unknown. `tzdata` is
 now a dependency there.
 
+### N44 — An agent that checks formats could not record anything · Medium · **Fixed**
+- **Problem:** without `timezone` in `config.toml`, the `expires` of `preview_operations` and
+  `preview_undo` had no UTC offset, which the `date-time` of the tool's own schema requires.
+  Claude Code rejected the result, so the agent never got the token to confirm with. Nothing wrong
+  was written.
+- **Resolution (2026-12-22):** the offset is always sent. Found while recording the README's demo
+  with a real agent; the tests' client did not check formats, and now one test does.
+
 ### N15 — Core warnings stay in English in a Spanish bot · Low · **Fixed**
 - **Where:** `aquifer.bot.render`.
 - **Problem:** The bot's own texts are in English or Spanish. Texts produced by the core are

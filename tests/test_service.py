@@ -174,7 +174,7 @@ def test_operations_are_previewed_then_confirmed(home: Path) -> None:
     assert ops(home) == 4
     assert [o.kind for o in pending.operations] == ["buy", "transfer_out", "transfer_in"]
     assert pending.operations[2].counterparty == WORLD
-    assert pending.expires == NOW + dt.timedelta(hours=24)
+    assert pending.expires == (NOW + dt.timedelta(hours=24)).astimezone()
     assert pending.summary.startswith("To record:") and "Transfer in" in pending.summary
     result = svc.confirm(pending.token)
     assert result.operations_written == 3 and result.backup == "ledger.csv.bak"
