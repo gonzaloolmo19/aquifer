@@ -51,7 +51,8 @@ __all__ = [
 ]
 
 #: The dependencies, with the ``mcp`` extra (kept equal to pyproject.toml by a test).
-REQUIREMENTS: Final = ("numpy>=1.26", "pydantic>=2.7", "mcp>=2.4,<3")
+REQUIREMENTS: Final = ("numpy>=1.26", "pydantic>=2.7", "tzdata; sys_platform == 'win32'",
+                       "mcp>=2.4,<3")
 
 LAUNCHER: Final = """\
 #!/bin/sh

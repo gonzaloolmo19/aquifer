@@ -638,11 +638,16 @@ likely than a real move of that size.
 - **Safety.** The preview names the operation before anything is removed, and the previous
   file stays as `ledger.csv.bak`.
 
-### N14 — The ledger lock is untested on Windows · Low · Open (test ready)
+### N14 — The ledger lock was untested on Windows · Low · **Fixed**
 `aquifer.io` locks `ledger.csv.lock` with `fcntl` on Linux and macOS, and with `msvcrt` on
-Windows. Until 2026-12-22 no test tried either with several writers. Now one starts four
-processes that write at the same time, and it fails if the lock is removed. The CI has a Windows
-job that runs it. **To close:** see that job pass.
+Windows. Until 2026-12-22 no test tried either with several writers.
+**Resolution (2026-12-22):** a test starts four processes that write at the same time, and it
+fails if the lock is removed. A Windows job in the CI runs it, with the rest of the suite except
+the shell scripts of the Hermes installation. It passes.
+
+### N43 — The bot could not start on Windows · Medium · **Fixed**
+Found by that job: Windows has no time zone database, so `Europe/Madrid` was unknown. `tzdata` is
+now a dependency there.
 
 ### N15 — Core warnings stay in English in a Spanish bot · Low · **Fixed**
 - **Where:** `aquifer.bot.render`.
